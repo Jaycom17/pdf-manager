@@ -1,0 +1,101 @@
+import { useEffect, useRef, useState } from "react";
+import { useInView } from "../lib/hooks";
+import { loadPdf, renderPageToCanvas } from "../lib/pdf";
+
+type PageThumbProps = {
+  path: string;
+  page: number;
+  width?: number;
+  order?: number;
+  selected?: boolean;
+  onClick?: () => void;
+  onRemove?: () => void;
+  title?: string;
+};
+
+export function PageThumb({
+  path,
+  page,
+  width = 132,
+  order,
+  selected,
+  onClick,
+  onRemove,
+  title,
+}: PageThumbProps) {
+  const { ref, inView } = useInView<HTMLDivElement>();
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    if (!inView) return;
+    let cancelled = false;
+    loadPdf(path)
+      .then((doc) => {
+        if (cancelled || !canvasRef.current) return undefined;
+        return renderPageToCanvas(doc, page, canvasRef.current, width);
+      })
+      .catch(() => {
+        if (!cancelled) setError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [inView, path, page, width]);
+
+  const clickable = Boolean(onClick);
+
+  return (
+    <div
+      ref={ref}
+      onClick={onClick}
+      title={title}
+      className={[
+        "group relative shrink-0 overflow-hidden rounded-lg border bg-white shadow-md transition",
+        clickable ? "cursor-pointer hover:border-sky-400" : "",
+        selected ? "border-sky-400 ring-2 ring-sky-400/70" : "border-slate-700/70",
+      ].join(" ")}
+      style={{ width }}
+    >
+      <div className="relative flex aspect-[1/1.414] w-full items-center justify-center bg-slate-100">
+        {!inView && <div className="absolute inset-2 animate-pulse rounded bg-slate-300/60" />}
+        {error ? (
+          <span className="px-2 text-center text-[11px] text-rose-600">No se pudo previsualizar</span>
+        ) : (
+          <canvas ref={canvasRef} className="h-auto max-h-full w-auto max-w-full" />
+        )}
+      </div>
+
+      <span className="absolute bottom-1 left-1 rounded bg-slate-900/80 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+        {page}
+      </span>
+
+      {order !== undefined && (
+        <span className="absolute right-1 top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-sky-500 px-1 text-[10px] font-bold text-white shadow">
+          {order}
+        </span>
+      )}
+
+      {clickable && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-sky-500/0 opacity-0 transition group-hover:bg-sky-500/10 group-hover:opacity-100">
+          <span className="rounded-full bg-sky-500 px-3 py-1 text-xs font-semibold text-white shadow">
+            + Añadir
+          </span>
+        </div>
+      )}
+
+      {onRemove && (
+        <button
+          onClick={(event) => {
+            event.stopPropagation();
+            onRemove();
+          }}
+          className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-xs font-bold text-white opacity-80 transition hover:opacity-100"
+          title="Quitar"
+        >
+          ×
+        </button>
+      )}
+    </div>
+  );
+}

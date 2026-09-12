@@ -1,0 +1,283 @@
+use crate::convert::{self, Kind};
+use crate::pdf_ops::{self, PageRef};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Serialize)]
+pub struct Deps {
+    pub libreoffice: Option<String>,
+    pub pandoc: Option<String>,
+    pub os: String,
+}
+
+#[derive(Serialize)]
+pub struct PdfInfo {
+    pub num_pages: u32,
+    pub title: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct BuildItem {
+    pub path: String,
+    pub page: u32,
+}
+
+#[derive(Serialize)]
+pub struct ConvertResult {
+    pub input: String,
+    pub output: Option<String>,
+    pub ok: bool,
+    pub message: String,
+}
+
+#[tauri::command]
+pub fn check_dependencies() -> Deps {
+    Deps {
+        libreoffice: convert::find_soffice(),
+        pandoc: convert::find_pandoc(),
+        os: std::env::consts::OS.to_string(),
+    }
+}
+
+#[tauri::command]
+pub fn inspect_pdf(path: String) -> Result<PdfInfo, String> {
+    let (num_pages, title) = pdf_ops::inspect(&path)?;
+    Ok(PdfInfo { num_pages, title })
+}
+
+#[tauri::command]
+pub fn build_pdf(items: Vec<BuildItem>, output_path: String) -> Result<String, String> {
+    let refs: Vec<PageRef> = items
+        .into_iter()
+        .map(|item| PageRef {
+            path: item.path,
+            page: item.page,
+        })
+        .collect();
+    pdf_ops::build(&refs, Path::new(&output_path))?;
+    Ok(output_path)
+}
+
+#[tauri::command]
+pub fn default_output_dir(paths: Vec<String>) -> Option<String> {
+    let mut dir: Option<PathBuf> = None;
+    for path in paths {
+        let parent = Path::new(&path).parent()?.to_path_buf();
+        match &dir {
+            None => dir = Some(parent),
+            Some(existing) => {
+                if *existing != parent {
+                    return None;
+                }
+            }
+        }
+    }
+    dir.map(|d| d.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn unique_output_path(dir: String, filename: String) -> Result<String, String> {
+    let dir = PathBuf::from(dir);
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("No se pudo usar la carpeta destino: {e}"))?;
+    Ok(unique_path(&dir.join(filename))
+        .to_string_lossy()
+        .to_string())
+}
+
+#[tauri::command]
+pub fn read_file(path: String) -> Result<tauri::ipc::Response, String> {
+    let bytes = std::fs::read(&path).map_err(|e| format!("No se pudo leer «{path}»: {e}"))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub fn convert_files(paths: Vec<String>, output_dir: Option<String>) -> Vec<ConvertResult> {
+    let soffice = convert::find_soffice();
+    let pandoc = convert::find_pandoc();
+    paths
+        .into_iter()
+        .map(|path| {
+            convert_one(
+                &path,
+                output_dir.as_deref(),
+                soffice.as_deref(),
+                pandoc.as_deref(),
+            )
+        })
+        .collect()
+}
+
+fn convert_one(
+    path: &str,
+    output_dir: Option<&str>,
+    soffice: Option<&str>,
+    pandoc: Option<&str>,
+) -> ConvertResult {
+    let input = Path::new(path);
+    let fail = |message: String| ConvertResult {
+        input: path.to_string(),
+        output: None,
+        ok: false,
+        message,
+    };
+
+    if !input.is_file() {
+        return fail("El archivo no existe.".into());
+    }
+
+    let stem = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("salida")
+        .to_string();
+    let ext = input
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let dir: PathBuf = match output_dir {
+        Some(dir) => PathBuf::from(dir),
+        None => match input.parent() {
+            Some(parent) => parent.to_path_buf(),
+            None => return fail("No se pudo determinar la carpeta de destino.".into()),
+        },
+    };
+
+    match convert::classify(input) {
+        Kind::Pdf => ConvertResult {
+            input: path.to_string(),
+            output: Some(path.to_string()),
+            ok: true,
+            message: "El archivo ya es un PDF.".into(),
+        },
+        Kind::Unsupported => fail("Formato no soportado para conversión.".into()),
+        Kind::Image => {
+            let target = unique_path(&dir.join(format!("{stem}.pdf")));
+            match crate::image_pdf::images_to_pdf(&[path.to_string()], &target) {
+                Ok(_) => ConvertResult {
+                    input: path.to_string(),
+                    output: Some(target.to_string_lossy().to_string()),
+                    ok: true,
+                    message: "Imagen convertida a PDF.".into(),
+                },
+                Err(e) => fail(e),
+            }
+        }
+        Kind::Office => {
+            if let Some(soffice) = soffice {
+                let temp = temp_subdir();
+                let result = convert::convert_with_soffice(soffice, input, &temp);
+                let outcome = match result {
+                    Ok(produced) => {
+                        let target = unique_path(&dir.join(format!("{stem}.pdf")));
+                        match move_file(&produced, &target) {
+                            Ok(_) => ConvertResult {
+                                input: path.to_string(),
+                                output: Some(target.to_string_lossy().to_string()),
+                                ok: true,
+                                message: "Convertido con LibreOffice.".into(),
+                            },
+                            Err(e) => fail(e),
+                        }
+                    }
+                    Err(e) => fail(e),
+                };
+                let _ = std::fs::remove_dir_all(&temp);
+                outcome
+            } else if let Some(pandoc) = pandoc {
+                if !convert::is_pandoc_friendly(input) {
+                    return fail(
+                        "Este formato requiere LibreOffice, que no está instalado.".into(),
+                    );
+                }
+                match convert::pandoc_to_text(pandoc, input) {
+                    Ok(text) => render_text(&text, &ext, &stem, &dir, path),
+                    Err(e) => fail(e),
+                }
+            } else {
+                fail("Este formato requiere LibreOffice (Word/Excel/PowerPoint). Instálalo o define SOFFICE_PATH.".into())
+            }
+        }
+        Kind::Text => match std::fs::read(input) {
+            Ok(bytes) => {
+                let content = String::from_utf8_lossy(&bytes).to_string();
+                render_text(&content, &ext, &stem, &dir, path)
+            }
+            Err(e) => fail(format!("No se pudo leer el archivo: {e}")),
+        },
+    }
+}
+
+fn render_text(content: &str, ext: &str, stem: &str, dir: &Path, input: &str) -> ConvertResult {
+    let document = convert::text_document(content, ext, stem);
+    let target = unique_path(&dir.join(format!("{stem}.pdf")));
+    match crate::text_pdf::render(&document.lines, &document.meta, &document.format, &target) {
+        Ok(_) => ConvertResult {
+            input: input.to_string(),
+            output: Some(target.to_string_lossy().to_string()),
+            ok: true,
+            message: "Convertido a PDF.".into(),
+        },
+        Err(e) => ConvertResult {
+            input: input.to_string(),
+            output: None,
+            ok: false,
+            message: e,
+        },
+    }
+}
+
+fn unique_path(path: &Path) -> PathBuf {
+    if !path.exists() {
+        return path.to_path_buf();
+    }
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("salida")
+        .to_string();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_string);
+    let parent = path.parent().unwrap_or(Path::new("."));
+    for n in 1..10000 {
+        let name = match &ext {
+            Some(ext) => format!("{stem} ({n}).{ext}"),
+            None => format!("{stem} ({n})"),
+        };
+        let candidate = parent.join(name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    path.to_path_buf()
+}
+
+fn temp_subdir() -> PathBuf {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("pdf-manager-{}-{nanos}-{n}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn move_file(from: &Path, to: &Path) -> Result<(), String> {
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    match std::fs::rename(from, to) {
+        Ok(_) => Ok(()),
+        Err(_) => {
+            std::fs::copy(from, to).map_err(|e| format!("No se pudo escribir el PDF: {e}"))?;
+            let _ = std::fs::remove_file(from);
+            Ok(())
+        }
+    }
+}

@@ -1,4 +1,6 @@
-use lopdf::{dictionary, Document, Object, Stream};
+use image::codecs::jpeg::JpegEncoder;
+use image::ExtendedColorType;
+use lopdf::{dictionary, Document, Object, ObjectId, Stream};
 use std::path::Path;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -54,6 +56,9 @@ pub struct Line {
     pub size: f32,
     pub indent: f32,
     pub gap_before: f32,
+    /// Encoded image bytes (PNG/JPEG/…). When present, `text` is ignored and the
+    /// image is laid out in the document flow.
+    pub image: Option<Vec<u8>>,
 }
 
 impl Line {
@@ -64,6 +69,7 @@ impl Line {
             size: 11.0,
             indent: 0.0,
             gap_before: 0.0,
+            image: None,
         }
     }
 
@@ -71,6 +77,17 @@ impl Line {
         Line {
             face: Face::Mono,
             ..Line::new(text)
+        }
+    }
+
+    pub fn image(bytes: Vec<u8>) -> Self {
+        Line {
+            text: String::new(),
+            face: Face::Sans,
+            size: 11.0,
+            indent: 0.0,
+            gap_before: 0.0,
+            image: Some(bytes),
         }
     }
 
@@ -273,43 +290,112 @@ pub fn render(
     let top = fmt.height - margin;
     let bottom = margin + 18.0;
 
-    // Paginated dots: (x, y, face, size, encoded text)
-    struct Dot {
+    enum Kind {
+        Text {
+            face: Face,
+            size: f32,
+            text: String,
+        },
+        Image {
+            rgb: Vec<u8>,
+            px_w: u32,
+            px_h: u32,
+            w: f32,
+            h: f32,
+        },
+    }
+    struct Item {
         x: f32,
         y: f32,
-        face: Face,
-        size: f32,
-        text: String,
+        kind: Kind,
     }
 
-    let mut pages: Vec<Vec<Dot>> = Vec::new();
-    let mut current: Vec<Dot> = Vec::new();
+    let mut pages: Vec<Vec<Item>> = Vec::new();
+    let mut current: Vec<Item> = Vec::new();
     let mut y = top;
-
-    let push_page = |pages: &mut Vec<Vec<Dot>>, current: &mut Vec<Dot>| {
-        pages.push(std::mem::take(current));
-    };
 
     // Title block on the first page.
     if let Some(title) = &meta.title {
         if !title.trim().is_empty() {
             y -= 20.0;
-            current.push(Dot {
+            current.push(Item {
                 x: margin,
                 y,
-                face: Face::SansBold,
-                size: 16.0,
-                text: title.clone(),
+                kind: Kind::Text {
+                    face: Face::SansBold,
+                    size: 16.0,
+                    text: title.clone(),
+                },
             });
             y -= 8.0;
         }
     }
 
+    let max_img_h = top - bottom;
+
     for line in lines {
+        if let Some(bytes) = &line.image {
+            match decode_over_white(bytes) {
+                Some((rgb, px_w, px_h)) => {
+                    let natural_w = px_w as f32 * 0.75;
+                    let natural_h = px_h as f32 * 0.75;
+                    let max_w = (content_w - line.indent).max(1.0);
+                    let mut scale = (max_w / natural_w.max(1.0)).min(1.0);
+                    if natural_h * scale > max_img_h {
+                        scale = max_img_h / natural_h.max(1.0);
+                    }
+                    let w = (natural_w * scale).max(1.0);
+                    let h = (natural_h * scale).max(1.0);
+                    if y - line.gap_before * line.size - h < bottom {
+                        pages.push(std::mem::take(&mut current));
+                        y = top;
+                    }
+                    y -= line.gap_before * line.size;
+                    y -= h;
+                    current.push(Item {
+                        x: margin + line.indent,
+                        y,
+                        kind: Kind::Image {
+                            rgb,
+                            px_w,
+                            px_h,
+                            w,
+                            h,
+                        },
+                    });
+                }
+                None => {
+                    for v in wrap_line(
+                        "[imagen no compatible]",
+                        line.face,
+                        line.size,
+                        content_w - line.indent,
+                    ) {
+                        let lh = line.size * 1.32;
+                        if y - lh < bottom {
+                            pages.push(std::mem::take(&mut current));
+                            y = top;
+                        }
+                        y -= lh;
+                        current.push(Item {
+                            x: margin + line.indent,
+                            y,
+                            kind: Kind::Text {
+                                face: Face::Sans,
+                                size: line.size,
+                                text: v,
+                            },
+                        });
+                    }
+                }
+            }
+            continue;
+        }
+
         if line.text.trim().is_empty() {
             y -= line.size * (0.7 + line.gap_before);
             if y < bottom {
-                push_page(&mut pages, &mut current);
+                pages.push(std::mem::take(&mut current));
                 y = top;
             }
             continue;
@@ -322,16 +408,18 @@ pub fn render(
                 y -= line.gap_before * line.size;
             }
             if y - lh < bottom {
-                push_page(&mut pages, &mut current);
+                pages.push(std::mem::take(&mut current));
                 y = top;
             }
             y -= lh;
-            current.push(Dot {
+            current.push(Item {
                 x: margin + line.indent,
                 y,
-                face: line.face,
-                size: line.size,
-                text: v.clone(),
+                kind: Kind::Text {
+                    face: line.face,
+                    size: line.size,
+                    text: v.clone(),
+                },
             });
         }
     }
@@ -342,7 +430,6 @@ pub fn render(
     // Build the PDF document.
     let mut doc = Document::with_version("1.5");
 
-    let mut font_refs = Vec::new();
     let mut font_dict = lopdf::Dictionary::new();
     for face in ALL_FACES {
         let id = doc.add_object(dictionary! {
@@ -352,51 +439,72 @@ pub fn render(
             "Encoding" => "WinAnsiEncoding",
         });
         font_dict.set(face.resource(), Object::Reference(id));
-        font_refs.push(id);
     }
-    let resources = dictionary! { "Font" => font_dict };
 
     let pages_id = doc.new_object_id();
     let mut kids: Vec<Object> = Vec::new();
     let total = pages.len();
 
-    for (idx, dots) in pages.iter().enumerate() {
-        let mut content = String::from("BT\n");
-        let mut last_face: Option<Face> = None;
-        for dot in dots {
-            if last_face != Some(dot.face) {
-                content.push_str(&format!(
-                    "/{} {} Tf\n",
-                    dot.face.resource(),
-                    fmt_num(dot.size)
-                ));
-                last_face = Some(dot.face);
+    for (idx, items) in pages.iter().enumerate() {
+        let mut content = String::new();
+        let mut xobjects = lopdf::Dictionary::new();
+        let mut image_count = 0usize;
+        for item in items {
+            match &item.kind {
+                Kind::Text { face, size, text } => {
+                    content.push_str(&format!(
+                        "BT\n/{} {} Tf\n1 0 0 1 {} {} Tm\n{} Tj\nET\n",
+                        face.resource(),
+                        fmt_num(*size),
+                        fmt_num(item.x),
+                        fmt_num(item.y),
+                        hex_string(text)
+                    ));
+                }
+                Kind::Image {
+                    rgb,
+                    px_w,
+                    px_h,
+                    w,
+                    h,
+                } => {
+                    let name = format!("Im{image_count}");
+                    image_count += 1;
+                    let image_id = embed_image(&mut doc, rgb, *px_w, *px_h);
+                    xobjects.set(name.as_str(), Object::Reference(image_id));
+                    content.push_str(&format!(
+                        "q\n{} 0 0 {} {} {} cm\n/{} Do\nQ\n",
+                        fmt_num(*w),
+                        fmt_num(*h),
+                        fmt_num(item.x),
+                        fmt_num(item.y),
+                        name
+                    ));
+                }
             }
-            content.push_str(&format!(
-                "1 0 0 1 {} {} Tm\n{} Tj\n",
-                fmt_num(dot.x),
-                fmt_num(dot.y),
-                hex_string(&dot.text)
-            ));
         }
         // Footer page number, centered.
         let label = format!("{} / {}", idx + 1, total);
         let w = text_width(&label, Face::Sans, 9.0);
         content.push_str(&format!(
-            "/F1 9 Tf\n1 0 0 1 {} {} Tm\n{} Tj\n",
+            "BT\n/F1 9 Tf\n1 0 0 1 {} {} Tm\n{} Tj\nET",
             fmt_num((fmt.width - w) / 2.0),
             fmt_num(margin - 6.0),
             hex_string(&label)
         ));
-        content.push_str("ET");
 
         let content_id =
             doc.add_object(Stream::new(lopdf::Dictionary::new(), content.into_bytes()));
+        let mut resources = lopdf::Dictionary::new();
+        resources.set("Font", Object::Dictionary(font_dict.clone()));
+        if !xobjects.is_empty() {
+            resources.set("XObject", Object::Dictionary(xobjects));
+        }
         let page_id = doc.add_object(dictionary! {
             "Type" => "Page",
             "Parent" => pages_id,
             "MediaBox" => vec![num(0.0), num(0.0), num(fmt.width), num(fmt.height)],
-            "Resources" => resources.clone(),
+            "Resources" => resources,
             "Contents" => Object::Reference(content_id),
         });
         kids.push(Object::Reference(page_id));
@@ -425,4 +533,73 @@ pub fn render(
     doc.save(output)
         .map_err(|e| format!("No se pudo guardar el PDF: {e}"))?;
     Ok(())
+}
+
+/// Decode arbitrary image bytes, composite over white and return raw RGB.
+fn decode_over_white(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+    let dynamic = image::load_from_memory(bytes).ok()?;
+    let rgba = dynamic.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
+    for pixel in rgba.pixels() {
+        let [r, g, b, a] = pixel.0;
+        let alpha = a as u32;
+        let blend = |channel: u8| (((channel as u32) * alpha + 255 * (255 - alpha)) / 255) as u8;
+        rgb.push(blend(r));
+        rgb.push(blend(g));
+        rgb.push(blend(b));
+    }
+    Some((rgb, width, height))
+}
+
+/// Embed a raw RGB image as a PDF XObject (Flate for small, JPEG for large).
+fn embed_image(doc: &mut Document, rgb: &[u8], width: u32, height: u32) -> ObjectId {
+    let pixels = width as u64 * height as u64;
+    if pixels <= 2_000_000 {
+        return doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject",
+                "Subtype" => "Image",
+                "Width" => width as i64,
+                "Height" => height as i64,
+                "ColorSpace" => "DeviceRGB",
+                "BitsPerComponent" => 8,
+            },
+            rgb.to_vec(),
+        ));
+    }
+    let mut jpeg = Vec::new();
+    match JpegEncoder::new_with_quality(&mut jpeg, 90).encode(
+        rgb,
+        width,
+        height,
+        ExtendedColorType::Rgb8,
+    ) {
+        Ok(_) => doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject",
+                "Subtype" => "Image",
+                "Width" => width as i64,
+                "Height" => height as i64,
+                "ColorSpace" => "DeviceRGB",
+                "BitsPerComponent" => 8,
+                "Filter" => "DCTDecode",
+            },
+            jpeg,
+        )),
+        Err(_) => doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject",
+                "Subtype" => "Image",
+                "Width" => width as i64,
+                "Height" => height as i64,
+                "ColorSpace" => "DeviceRGB",
+                "BitsPerComponent" => 8,
+            },
+            rgb.to_vec(),
+        )),
+    }
 }

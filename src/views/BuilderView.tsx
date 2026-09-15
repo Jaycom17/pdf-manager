@@ -10,6 +10,7 @@ import {
   Loader2,
   Scissors,
   X,
+  Zap,
 } from "lucide-react";
 import {
   buildPdf,
@@ -51,6 +52,19 @@ export function BuilderView({ mode }: { mode: Mode }) {
     }
     return "documento-unido";
   }, [mode, sources]);
+
+  const addedBySource = useMemo(() => {
+    const map = new Map<string, Set<number>>();
+    for (const item of output) {
+      let set = map.get(item.path);
+      if (!set) {
+        set = new Set<number>();
+        map.set(item.path, set);
+      }
+      set.add(item.page);
+    }
+    return map;
+  }, [output]);
 
   useEffect(() => {
     if (!nameTouched) setName(defaultName);
@@ -131,25 +145,67 @@ export function BuilderView({ mode }: { mode: Mode }) {
     await addPaths(Array.isArray(selected) ? selected : [selected]);
   };
 
-  const addPage = (source: SourceDoc, page: number) => {
-    setOutput((prev) => [
-      ...prev,
-      { uid: uid(), path: source.path, page, sourceName: source.name },
-    ]);
-    setStatus({ kind: "idle" });
+  const addPages = (source: SourceDoc, pages: number[]) => {
+    const existing = new Set(output.map((item) => `${item.path}#${item.page}`));
+    const fresh: OutputItem[] = [];
+    for (const page of pages) {
+      const key = `${source.path}#${page}`;
+      if (existing.has(key)) continue;
+      existing.add(key);
+      fresh.push({ uid: uid(), path: source.path, page, sourceName: source.name });
+    }
+    const duplicates = pages.length - fresh.length;
+    if (fresh.length > 0) {
+      setOutput((prev) => [...prev, ...fresh]);
+      setStatus({ kind: "idle" });
+    }
+    if (duplicates > 0) {
+      setNotice(
+        duplicates === 1
+          ? "Esa página ya estaba añadida."
+          : `${duplicates} páginas ya estaban añadidas.`,
+      );
+    }
   };
 
-  const addAll = (source: SourceDoc) => {
-    setOutput((prev) => [
-      ...prev,
-      ...Array.from({ length: source.numPages }, (_, index) => ({
-        uid: uid(),
-        path: source.path,
-        page: index + 1,
-        sourceName: source.name,
-      })),
-    ]);
-    setStatus({ kind: "idle" });
+  const addAll = (source: SourceDoc) =>
+    addPages(
+      source,
+      Array.from({ length: source.numPages }, (_, index) => index + 1),
+    );
+
+  const quickMerge = async () => {
+    const existing = new Set(output.map((item) => `${item.path}#${item.page}`));
+    const fresh: OutputItem[] = [];
+    for (const source of sources) {
+      for (let page = 1; page <= source.numPages; page += 1) {
+        const key = `${source.path}#${page}`;
+        if (existing.has(key)) continue;
+        existing.add(key);
+        fresh.push({ uid: uid(), path: source.path, page, sourceName: source.name });
+      }
+    }
+    const all = fresh.length > 0 ? [...output, ...fresh] : output;
+    if (fresh.length > 0) setOutput(all);
+    if (all.length === 0) return;
+
+    const dir = manualDir ?? detectedDir;
+    if (!dir) {
+      setStatus({ kind: "idle" });
+      setNotice("Elige una carpeta de destino para unir todo de una vez.");
+      return;
+    }
+
+    setStatus({ kind: "working", message: "Uniendo todo…" });
+    try {
+      const clean = name.trim().replace(/\.pdf$/i, "") || defaultName;
+      const fullPath = await uniqueOutputPath(dir, `${clean}.pdf`);
+      const items: BuildItem[] = all.map((item) => ({ path: item.path, page: item.page }));
+      await buildPdf(items, fullPath);
+      setStatus({ kind: "ok", message: "PDF creado correctamente.", output: fullPath });
+    } catch (error) {
+      setStatus({ kind: "error", message: String(error) });
+    }
   };
 
   const removeSource = (id: string) => {
@@ -220,6 +276,16 @@ export function BuilderView({ mode }: { mode: Mode }) {
         </div>
         <div className="flex items-center gap-2">
           {busy && <Loader2 className="h-4 w-4 animate-spin text-sky-400" />}
+          {mode === "merge" && sources.length > 0 && (
+            <button
+              onClick={quickMerge}
+              disabled={busy}
+              title="Añade todas las páginas de todos los PDFs en el orden actual y genera el PDF"
+              className="flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
+            >
+              <Zap className="h-3.5 w-3.5" /> Unir todo rápido
+            </button>
+          )}
           <button
             onClick={pickFiles}
             className="flex items-center gap-1.5 rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-sky-500 hover:text-white"
@@ -238,7 +304,7 @@ export function BuilderView({ mode }: { mode: Mode }) {
             title="Arrastra aquí tus PDFs"
             subtitle={
               mode === "merge"
-                ? "Suelta uno o varios PDFs: aparecerán desplegados uno debajo de otro. Haz clic en las páginas en el orden en que quieras unirlas."
+                ? "Suelta uno o varios PDFs: aparecerán desplegados uno debajo de otro. Haz clic en la página de inicio y en la de fin para seleccionar el rango y añadirlo de una vez."
                 : "Suelta un PDF para elegir qué páginas formarán el nuevo documento."
             }
           />
@@ -249,14 +315,15 @@ export function BuilderView({ mode }: { mode: Mode }) {
                 <SourcePages
                   key={source.id}
                   source={source}
-                  onAddPage={(page) => addPage(source, page)}
+                  onAddPages={(pages) => addPages(source, pages)}
                   onAddAll={() => addAll(source)}
+                  addedPages={addedBySource.get(source.path)}
                   onRemove={mode === "merge" ? () => removeSource(source.id) : undefined}
                 />
               ))}
             </main>
 
-            <aside className="flex w-72 shrink-0 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/60">
+            <aside className="flex w-80 shrink-0 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/60">
               <OutputPanel items={output} onChange={setOutput} />
             </aside>
           </div>

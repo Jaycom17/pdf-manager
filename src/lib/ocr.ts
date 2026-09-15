@@ -1,0 +1,131 @@
+import { invoke } from "@tauri-apps/api/core";
+import Tesseract from "tesseract.js";
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import { renderPageToCanvas } from "./pdf";
+
+export type OcrWord = {
+  text: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+};
+
+export type PageOcr = {
+  page: number;
+  words: OcrWord[];
+};
+
+export type OcrSource = "windows-ocr" | "tesseract";
+
+export const OCR_RENDER_WIDTH = 2200;
+
+let tesseractWorker: Promise<Tesseract.Worker> | null = null;
+
+function tesseract(): Promise<Tesseract.Worker> {
+  if (!tesseractWorker) {
+    tesseractWorker = Tesseract.createWorker("spa", 1, {
+      workerPath: "/tesseract/worker.min.js",
+      corePath: "/tesseract",
+      langPath: "/tesseract/lang",
+      gzip: true,
+      workerBlobURL: false,
+    });
+    tesseractWorker.catch(() => {
+      tesseractWorker = null;
+    });
+  }
+  return tesseractWorker;
+}
+
+async function canvasPngBytes(canvas: HTMLCanvasElement): Promise<number[]> {
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (value) => (value ? resolve(value) : reject(new Error("No se pudo generar la imagen"))),
+      "image/png",
+    );
+  });
+  return Array.from(new Uint8Array(await blob.arrayBuffer()));
+}
+
+async function ocrWindowsWords(canvas: HTMLCanvasElement): Promise<OcrWord[]> {
+  const bytes = await canvasPngBytes(canvas);
+  const raw = await invoke<OcrWord[]>("ocr_image_words", { bytes });
+  const width = canvas.width;
+  const height = canvas.height;
+  return raw
+    .filter((word) => word.text.trim().length > 0)
+    .map((word) => ({
+      text: word.text,
+      x: word.x / width,
+      y: word.y / height,
+      w: word.w / width,
+      h: word.h / height,
+    }));
+}
+
+async function ocrTesseractWords(canvas: HTMLCanvasElement): Promise<OcrWord[]> {
+  const worker = await tesseract();
+  const result = await worker.recognize(canvas, {}, { blocks: true, text: false });
+  const blocks = (result.data as { blocks?: unknown[] }).blocks ?? [];
+  const width = canvas.width;
+  const height = canvas.height;
+  const words: OcrWord[] = [];
+  for (const block of blocks as Array<{
+    paragraphs?: Array<{ lines?: Array<{ words?: Array<{ text?: string; bbox?: { x0: number; y0: number; x1: number; y1: number } }> }> }>;
+  }>) {
+    for (const paragraph of block.paragraphs ?? []) {
+      for (const line of paragraph.lines ?? []) {
+        for (const word of line.words ?? []) {
+          const box = word.bbox;
+          const text = (word.text ?? "").trim();
+          if (!box || !text) continue;
+          words.push({
+            text,
+            x: box.x0 / width,
+            y: box.y0 / height,
+            w: (box.x1 - box.x0) / width,
+            h: (box.y1 - box.y0) / height,
+          });
+        }
+      }
+    }
+  }
+  return words;
+}
+
+export async function ocrPageWords(
+  doc: PDFDocumentProxy,
+  pageNumber: number,
+): Promise<{ words: OcrWord[]; source: OcrSource | null }> {
+  const canvas = document.createElement("canvas");
+  await renderPageToCanvas(doc, pageNumber, canvas, OCR_RENDER_WIDTH);
+  try {
+    const words = await ocrWindowsWords(canvas);
+    if (words.length > 0) return { words, source: "windows-ocr" };
+  } catch {
+    // Sin OCR nativo: se intenta con Tesseract.
+  }
+  try {
+    const words = await ocrTesseractWords(canvas);
+    return { words, source: words.length > 0 ? "tesseract" : null };
+  } catch {
+    return { words: [], source: null };
+  }
+}
+
+export async function addOcrTextLayer(
+  input: string,
+  output: string,
+  pages: PageOcr[],
+): Promise<void> {
+  await invoke("add_ocr_text_layer", { input, output, pages });
+}
+
+export function terminateOcrWorker(): void {
+  if (tesseractWorker) {
+    const pending = tesseractWorker;
+    tesseractWorker = null;
+    pending.then((worker) => worker.terminate()).catch(() => undefined);
+  }
+}

@@ -1,25 +1,36 @@
-# PDF Manager
+# Office Manager
 
-Aplicación de escritorio (Tauri 2 + React + Rust) para trabajar con PDFs de forma local y sin subir archivos a ningún servidor.
+Aplicación de escritorio (Tauri 2 + React + Rust) para trabajar con PDFs y archivos de Excel de forma local y sin subir archivos a ningún servidor.
 
 ## Funciones
+
+### PDF
 
 - **Unir PDFs**: suelta varios PDFs; se muestran desplegados uno debajo de otro y haces clic en las páginas en el orden exacto en que quieres unirlas. También puedes añadir un archivo completo de una vez.
 - **Separar / extraer**: elige páginas concretas de un PDF para generar un documento nuevo.
 - **Convertir a PDF**:
   - **Nativo (sin dependencias)**: TXT, CSV/TSV (como tabla), JSON, XML, YAML, Markdown y prácticamente cualquier archivo de texto o de código.
   - **Imágenes**: JPG, PNG, WEBP, GIF, BMP, TIFF, ICO, TGA, PNM, DDS, HDR, EXR, QOI. Una página por imagen.
-  - **Office (requiere LibreOffice)**: DOCX, XLSX, PPTX, ODT, ODS, HTML, RTF… con Pandoc como respaldo para algunos formatos.
+  - **Office sin dependencias**: DOCX, XLSX/XLS/ODS, PPTX, ODT/ODP, RTF y HTML se convierten con un motor interno que extrae texto, tablas e imágenes (el diseño puede variar).
+  - **Office con máxima fidelidad**: si hay LibreOffice instalado se usa automáticamente; en Windows, si no lo hay pero sí Microsoft Office, se usa Word/Excel/PowerPoint. Pandoc se emplea como respaldo para algunos formatos.
 - **Arrastrar y soltar** archivos, y guardado automático junto al archivo original (o eligiendo carpeta cuando los originales están en rutas distintas).
 - Reordenar las páginas de salida arrastrando y soltando.
+
+### Excel
+
+- **Unir Excel**: combina uno o varios archivos (`.xlsx`, `.xls`, `.xlsm`, `.xlsb`, `.ods`) sobre una **plantilla de salida** con las columnas finales. Permite elegir hoja, mapear cada columna del resultado a una columna de origen y unir por una columna clave (left / inner join).
+- **Filtros + Portapapeles**: carga una hoja, elige una columna para generar botones de valores únicos y otra columna a copiar. Al hacer clic en un valor se filtra la tabla y se copia el valor asociado. Con el **copiado automático** activado, copiar en otra aplicación un valor de la columna de filtros lo reemplaza en el portapapeles por el valor configurado.
+- Vista previa de la tabla, conteo de valores, límite de botones y estado del copiado.
+
+La navegación es un menú lateral con dos secciones: **PDF** y **Excel**.
 
 ## Requisitos
 
 - [Node.js](https://nodejs.org/) 20+ y [pnpm](https://pnpm.io/)
 - [Rust](https://www.rust-lang.org/tools/install) estable
 - Linux: `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `librsvg2-dev`, `libsoup-3.0-dev`
-- **Opcional**: [LibreOffice](https://www.libreoffice.org/) para Word/Excel/PowerPoint y [Pandoc](https://pandoc.org/) como respaldo.
-  La app los detecta automáticamente; si no están, el resto de funciones siguen trabajando.
+- **Opcional**: [LibreOffice](https://www.libreoffice.org/) para conversión de Office con diseño exacto, y [Pandoc](https://pandoc.org/) como respaldo.
+  La app los detecta automáticamente. Si no están, Word/Excel/PowerPoint/ODF/HTML/RTF se convierten igualmente con el motor interno (texto, tablas e imágenes), así que estas funciones nunca quedan bloqueadas.
 
 ## Desarrollo
 
@@ -40,17 +51,39 @@ Para Windows, compila en Windows (o con un runner `windows-latest` de GitHub Act
 ## Estructura
 
 ```
-src/                      Interfaz React (pestañas Unir / Separar / Convertir)
-src/lib/                  Clientes Tauri, pdf.js y hooks
+src/                      Interfaz React (menú lateral: PDF y Excel)
+src/components/           Componentes compartidos (nav, drop zones, tablas…)
+src/views/                Vistas PDF (Unir/Separar/Convertir) y Excel (Unir/Filtros)
+src/lib/                  Clientes Tauri, pdf.js y hooks de arrastrar y soltar
 src-tauri/src/
   commands.rs             Comandos IPC y resolución de rutas de salida
   pdf_ops.rs              Unir / extraer páginas (lopdf)
-  text_pdf.rs             Generador de PDF de texto (fuentes base14)
+  text_pdf.rs             Generador de PDF de texto (fuentes base14) con soporte de imágenes
   image_pdf.rs            Imágenes a PDF
-  convert.rs              Clasificación de formatos y LibreOffice / Pandoc
+  office.rs               Conversión nativa de DOCX/XLSX/XLS/ODS/PPTX/ODT/ODP/RTF/HTML
+  convert.rs              Clasificación de formatos, LibreOffice / Microsoft Office / Pandoc
+  excel.rs                Leer hojas, listar hojas y unir Excel (calamine + rust_xlsxwriter)
+  clipboard.rs            Vigilancia del portapapeles y reemplazo automático de valores
 ```
 
 ## Notas
 
 - El generador de PDF de texto usa codificación WinAnsi (Latin-1); los caracteres fuera de ese rango (emoji, chino, cirílico…) se muestran como `?`.
 - Los instaladores de Windows no están firmados por defecto, así que SmartScreen puede mostrar una advertencia.
+
+## Versión portable (.exe)
+
+Además del instalador, se puede generar un `.exe` portable (sin instalación):
+
+```bash
+pnpm tauri build
+```
+
+El ejecutable queda en `src-tauri/target/release/pdf-manager.exe`. Requiere el runtime
+**WebView2** (incluido de serie en Windows 10/11 actualizados).
+
+## Licencia
+
+Uso propietario. Ver [`LICENSE`](./LICENSE). Se permite el uso personal del titular;
+el uso profesional/comercial por terceros requiere autorización previa por escrito.
+

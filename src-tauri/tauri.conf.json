@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "PDF Manager",
+  "productName": "Office Manager",
   "version": "0.1.0",
-  "identifier": "com.jaycom.pdf-manager",
+  "identifier": "com.jaycom.office-manager",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -12,11 +12,10 @@
   "app": {
     "windows": [
       {
-        "title": "PDF Manager",
+        "title": "Office Manager",
         "width": 1280,
         "height": 820,
-        "minWidth": 1024,
-        "minHeight": 640,
+        "resizable": true,
         "dragDropEnabled": true
       }
     ],

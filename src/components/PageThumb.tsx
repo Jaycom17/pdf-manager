@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import type { MouseEvent } from "react";
+import { Check } from "lucide-react";
 import { useInView } from "../lib/hooks";
 import { loadPdf, renderPageToCanvas } from "../lib/pdf";
 
@@ -8,7 +10,8 @@ type PageThumbProps = {
   width?: number;
   order?: number;
   selected?: boolean;
-  onClick?: () => void;
+  added?: boolean;
+  onClick?: (event: MouseEvent<HTMLDivElement>) => void;
   onRemove?: () => void;
   title?: string;
 };
@@ -19,6 +22,7 @@ export function PageThumb({
   width = 132,
   order,
   selected,
+  added,
   onClick,
   onRemove,
   title,
@@ -53,7 +57,11 @@ export function PageThumb({
       className={[
         "group relative shrink-0 overflow-hidden rounded-lg border bg-white shadow-md transition",
         clickable ? "cursor-pointer hover:border-sky-400" : "",
-        selected ? "border-sky-400 ring-2 ring-sky-400/70" : "border-slate-700/70",
+        selected
+          ? "border-sky-400 ring-2 ring-sky-400/70"
+          : added
+            ? "border-emerald-500/60"
+            : "border-slate-700/70",
       ].join(" ")}
       style={{ width }}
     >
@@ -70,6 +78,15 @@ export function PageThumb({
         {page}
       </span>
 
+      {added && (
+        <span
+          className="absolute bottom-1 right-1 flex items-center gap-0.5 rounded bg-emerald-600/90 px-1.5 py-0.5 text-[10px] font-semibold text-white"
+          title="Ya está en el orden de salida"
+        >
+          <Check className="h-3 w-3" /> añadida
+        </span>
+      )}
+
       {order !== undefined && (
         <span className="absolute right-1 top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-sky-500 px-1 text-[10px] font-bold text-white shadow">
           {order}
@@ -78,8 +95,13 @@ export function PageThumb({
 
       {clickable && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-sky-500/0 opacity-0 transition group-hover:bg-sky-500/10 group-hover:opacity-100">
-          <span className="rounded-full bg-sky-500 px-3 py-1 text-xs font-semibold text-white shadow">
-            + Añadir
+          <span
+            className={[
+              "rounded-full px-3 py-1 text-xs font-semibold text-white shadow",
+              added ? "bg-emerald-600" : "bg-sky-500",
+            ].join(" ")}
+          >
+            {added ? "Ya añadida" : "+ Añadir"}
           </span>
         </div>
       )}

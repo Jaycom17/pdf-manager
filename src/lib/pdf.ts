@@ -19,6 +19,19 @@ export function loadPdf(path: string): Promise<PDFDocumentProxy> {
   return entry;
 }
 
+export type OpenedPdf = {
+  doc: PDFDocumentProxy;
+  close: () => Promise<void>;
+};
+
+export async function openPdf(path: string): Promise<OpenedPdf> {
+  const buffer = await readFile(path);
+  const task = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+  const doc = await task.promise;
+  return { doc, close: () => task.destroy() };
+}
+
+
 export async function renderPageToCanvas(
   doc: PDFDocumentProxy,
   pageNumber: number,

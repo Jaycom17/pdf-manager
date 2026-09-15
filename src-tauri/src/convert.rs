@@ -298,6 +298,7 @@ fn plain_document(content: &str, ext: &str, filename: &str) -> TextDocument {
             size,
             indent: 0.0,
             gap_before: 0.0,
+            image: None,
         });
     }
     TextDocument {
@@ -596,4 +597,93 @@ pub fn pandoc_to_text(pandoc: &str, input: &Path) -> Result<String, String> {
         ));
     }
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Microsoft Office (Windows) — used when LibreOffice is not installed but the
+// user does have Word / Excel / PowerPoint.
+// ---------------------------------------------------------------------------
+
+#[cfg(windows)]
+fn ps_escape(path: &Path) -> String {
+    path.to_string_lossy().replace('\'', "''")
+}
+
+#[cfg(windows)]
+fn ms_office_script(app: &str, input: &Path, output: &Path) -> String {
+    let input = ps_escape(input);
+    let output = ps_escape(output);
+    match app {
+        "Word" => format!(
+            "$ErrorActionPreference='Stop';$w=New-Object -ComObject Word.Application;$w.Visible=$false;$d=$w.Documents.Open('{input}');$d.SaveAs([ref]'{output}',[ref]17);$d.Close($false);$w.Quit()"
+        ),
+        "Excel" => format!(
+            "$ErrorActionPreference='Stop';$e=New-Object -ComObject Excel.Application;$e.Visible=$false;$e.DisplayAlerts=$false;$b=$e.Workbooks.Open('{input}');$b.ExportAsFixedFormat(0,'{output}');$b.Close($false);$e.Quit()"
+        ),
+        _ => format!(
+            "$ErrorActionPreference='Stop';$p=New-Object -ComObject PowerPoint.Application;$d=$p.Presentations.Open('{input}',$true,$false,$false);$d.SaveAs('{output}',32);$d.Close();$p.Quit()"
+        ),
+    }
+}
+
+#[cfg(windows)]
+pub fn ms_office_available() -> bool {
+    use std::sync::OnceLock;
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        for program in [
+            "Word.Application",
+            "Excel.Application",
+            "PowerPoint.Application",
+        ] {
+            if let Ok(output) = Command::new("reg")
+                .args(["query", &format!(r"HKEY_CLASSES_ROOT\{program}")])
+                .output()
+            {
+                if output.status.success() {
+                    return true;
+                }
+            }
+        }
+        false
+    })
+}
+
+#[cfg(windows)]
+pub fn convert_with_ms_office(input: &Path, ext: &str, outdir: &Path) -> Result<PathBuf, String> {
+    if !ms_office_available() {
+        return Err("Microsoft Office no está instalado.".into());
+    }
+    let app = match ext {
+        "doc" | "docx" | "odt" | "rtf" => "Word",
+        "xls" | "xlsx" | "ods" => "Excel",
+        "ppt" | "pptx" | "odp" => "PowerPoint",
+        _ => return Err("Formato no compatible con Microsoft Office.".into()),
+    };
+    std::fs::create_dir_all(outdir).map_err(|e| e.to_string())?;
+    let stem = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("salida");
+    let target = outdir.join(format!("{stem}.pdf"));
+    let script = ms_office_script(app, input, &target);
+    let output = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &script,
+        ])
+        .output()
+        .map_err(|e| format!("No se pudo ejecutar Microsoft Office: {e}"))?;
+    if target.is_file() {
+        Ok(target)
+    } else {
+        Err(format!(
+            "Microsoft Office no generó el PDF. {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
 }

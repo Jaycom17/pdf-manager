@@ -8,6 +8,16 @@ dist-ssr/
 build/
 *.local
 
+# Portable export
+release/
+
+# Datos de ejemplo/prueba con información sensible (datos de pacientes): NO subir
+examples/
+test-data/
+
+# Archivos temporales de Office
+~$*
+
 # Rust / Tauri build artifacts
 target/
 src-tauri/target/

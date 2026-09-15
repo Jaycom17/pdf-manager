@@ -16,7 +16,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { convertFiles, defaultOutputDir, type ConvertResult, type Deps } from "../lib/backend";
+import { convertFiles, defaultOutputDir, type ConvertProgress, type ConvertResult, type Deps } from "../lib/backend";
 import { useNativeDragDrop } from "../lib/hooks";
 import { extension, fileName, uid } from "../lib/pdf";
 import { DropZone } from "../components/DropZone";
@@ -142,6 +142,7 @@ export function ConvertView({ deps }: { deps: Deps | null }) {
   const [detectedDir, setDetectedDir] = useState<string | null>(null);
   const [manualDir, setManualDir] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<ConvertProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const addPaths = useCallback((paths: string[]) => {
@@ -180,7 +181,7 @@ export function ConvertView({ deps }: { deps: Deps | null }) {
   }, [files]);
 
   const hasOffice = useMemo(() => files.some((file) => file.kind === "office"), [files]);
-  const missingLibreOffice = hasOffice && deps !== null && !deps.libreoffice;
+  const nativeFallback = hasOffice && deps !== null && !deps.libreoffice;
   const outputDir = manualDir ?? detectedDir;
 
   const pickFiles = async () => {
@@ -201,11 +202,13 @@ export function ConvertView({ deps }: { deps: Deps | null }) {
       return;
     }
     setBusy(true);
+    setProgress(null);
     setError(null);
     try {
       const outcome = await convertFiles(
         files.map((file) => file.path),
         outputDir,
+        (message) => setProgress(message),
       );
       const map: Record<string, ConvertResult> = {};
       for (const result of outcome) map[result.input] = result;
@@ -214,6 +217,7 @@ export function ConvertView({ deps }: { deps: Deps | null }) {
       setError(String(caught));
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   };
 
@@ -247,17 +251,18 @@ export function ConvertView({ deps }: { deps: Deps | null }) {
             className="flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-            Convertir todo
+            {busy && progress ? `Convirtiendo ${progress.index + 1}/${progress.total}…` : "Convertir todo"}
           </button>
         </div>
       </div>
 
-      {missingLibreOffice && (
-        <div className="mx-3 mt-3 flex items-start gap-2 rounded-lg border border-amber-700/60 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
+      {nativeFallback && (
+        <div className="mx-3 mt-3 flex items-start gap-2 rounded-lg border border-sky-700/60 bg-sky-950/40 px-3 py-2 text-xs text-sky-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
-            No se detectó <b>LibreOffice</b>. Word, Excel y PowerPoint no se podrán convertir. Los
-            formatos de texto (TXT, CSV, JSON, XML…) sí funcionan sin dependencias.
+            No se detectó <b>LibreOffice</b>. Word, Excel y PowerPoint se convertirán con el motor
+            interno (o con Microsoft Office si está instalado): se conservará el texto, las tablas y
+            las imágenes, aunque el diseño puede variar.
           </span>
         </div>
       )}

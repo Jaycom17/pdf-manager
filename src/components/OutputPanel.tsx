@@ -31,7 +31,7 @@ function SortableItem({ item, index, onRemove }: SortableItemProps) {
       <PageThumb
         path={item.path}
         page={item.page}
-        width={78}
+        width={88}
         order={index + 1}
         title={`${item.sourceName} · página ${item.page}`}
         onRemove={() => onRemove(item.uid)}
@@ -83,9 +83,13 @@ export function OutputPanel({ items, onChange }: OutputPanelProps) {
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {items.length === 0 ? (
           <div className="mt-10 rounded-lg border border-dashed border-slate-700 p-6 text-center text-xs leading-relaxed text-slate-500">
-            Haz clic en las páginas de la izquierda para construirlas en el orden que quieras.
+            Haz clic en la página de inicio y en la de fin para seleccionar el rango, luego{" "}
+            <span className="text-slate-300">Añadir seleccionadas</span>.
             <br />
-            Usa <span className="text-slate-300">Añadir todo</span> para agregar un archivo completo.
+            También: <span className="text-slate-300">Añadir todo</span> (un archivo) o{" "}
+            <span className="text-slate-300">Unir todo rápido</span> (todo de una vez).
+            <br />
+            No se permiten páginas repetidas.
           </div>
         ) : (
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>

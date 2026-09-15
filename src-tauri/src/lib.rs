@@ -1,6 +1,12 @@
+mod clipboard;
 mod commands;
 mod convert;
+mod excel;
 mod image_pdf;
+mod nuevaeps;
+mod ocr;
+mod ocr_pdf;
+mod office;
 mod pdf_ops;
 mod text_pdf;
 
@@ -9,6 +15,11 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .setup(|app| {
+            clipboard::init(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::check_dependencies,
             commands::inspect_pdf,
@@ -17,6 +28,16 @@ pub fn run() {
             commands::unique_output_path,
             commands::read_file,
             commands::convert_files,
+            excel::list_sheets,
+            excel::read_sheet,
+            excel::merge_files,
+            nuevaeps::write_xlsx,
+            nuevaeps::list_pdfs,
+            ocr::ocr_image,
+            ocr::ocr_image_words,
+            ocr_pdf::add_ocr_text_layer,
+            clipboard::configure_clipboard_watch,
+            clipboard::write_clipboard
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -109,7 +130,7 @@ mod tests {
         });
         image.save(&path).unwrap();
 
-        let results = commands::convert_files(vec![path.to_string_lossy().to_string()], None);
+        let results = commands::convert_files_sync(vec![path.to_string_lossy().to_string()], None);
         assert_eq!(results.len(), 1);
         assert!(results[0].ok, "falló: {}", results[0].message);
         let produced = results[0].output.clone().unwrap();
@@ -123,7 +144,7 @@ mod tests {
         });
         big.save(&big_path).unwrap();
         let big_results =
-            commands::convert_files(vec![big_path.to_string_lossy().to_string()], None);
+            commands::convert_files_sync(vec![big_path.to_string_lossy().to_string()], None);
         assert!(big_results[0].ok, "falló: {}", big_results[0].message);
         let big_pdf = big_results[0].output.clone().unwrap();
         let (big_pages, _) = pdf_ops::inspect(&big_pdf).unwrap();
@@ -148,7 +169,7 @@ mod tests {
         )
         .unwrap();
 
-        let results = commands::convert_files(vec![input.to_string_lossy().to_string()], None);
+        let results = commands::convert_files_sync(vec![input.to_string_lossy().to_string()], None);
         assert_eq!(results.len(), 1);
         assert!(results[0].ok, "falló: {}", results[0].message);
         let produced = results[0].output.clone().unwrap();

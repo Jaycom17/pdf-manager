@@ -1,8 +1,9 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, Channel } from "@tauri-apps/api/core";
 
 export type Deps = {
   libreoffice: string | null;
   pandoc: string | null;
+  native_office: boolean;
   os: string;
 };
 
@@ -23,6 +24,12 @@ export type ConvertResult = {
   message: string;
 };
 
+export type ConvertProgress = {
+  index: number;
+  total: number;
+  input: string;
+};
+
 export const checkDependencies = () => invoke<Deps>("check_dependencies");
 
 export const inspectPdf = (path: string) => invoke<PdfInfo>("inspect_pdf", { path });
@@ -36,7 +43,14 @@ export const defaultOutputDir = (paths: string[]) =>
 export const uniqueOutputPath = (dir: string, filename: string) =>
   invoke<string>("unique_output_path", { dir, filename });
 
-export const convertFiles = (paths: string[], outputDir: string | null) =>
-  invoke<ConvertResult[]>("convert_files", { paths, outputDir });
+export const convertFiles = (
+  paths: string[],
+  outputDir: string | null,
+  onProgress: (progress: ConvertProgress) => void,
+) => {
+  const channel = new Channel<ConvertProgress>();
+  channel.onmessage = onProgress;
+  return invoke<ConvertResult[]>("convert_files", { paths, outputDir, onProgress: channel });
+};
 
 export const readFile = (path: string) => invoke<ArrayBuffer>("read_file", { path });

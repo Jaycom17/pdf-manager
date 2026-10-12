@@ -7,6 +7,29 @@ pub struct PageRef {
     pub page: u32,
 }
 
+/// Merge whole PDFs (every page of each file) in the given order.
+pub fn build_full(paths: &[String], output: &Path) -> Result<(), String> {
+    if paths.is_empty() {
+        return Err("No hay archivos para unir.".into());
+    }
+    let mut items = Vec::new();
+    for path in paths {
+        let doc = Document::load(path)
+            .map_err(|e| format!("No se pudo abrir «{path}»: {e}"))?;
+        let pages = doc.get_pages().len() as u32;
+        if pages == 0 {
+            return Err(format!("El archivo «{path}» no tiene páginas."));
+        }
+        for page in 1..=pages {
+            items.push(PageRef {
+                path: path.clone(),
+                page,
+            });
+        }
+    }
+    build(&items, output)
+}
+
 pub fn inspect(path: &str) -> Result<(u32, Option<String>), String> {
     let doc = Document::load(path).map_err(|e| format!("No se pudo abrir el PDF «{path}»: {e}"))?;
     let num_pages = doc.get_pages().len() as u32;

@@ -1,4 +1,5 @@
 import { UploadCloud } from "lucide-react";
+import { Lamp } from "./panel";
 
 type DropZoneProps = {
   active: boolean;
@@ -13,16 +14,27 @@ export function DropZone({ active, onClick, title, subtitle, compact }: DropZone
     <button
       onClick={onClick}
       className={[
-        "flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed text-center transition",
-        compact ? "px-6 py-8" : "h-full min-h-[320px] px-8 py-16",
-        active
-          ? "border-sky-400 bg-sky-500/10 text-sky-200"
-          : "border-slate-700 bg-slate-900/40 text-slate-300 hover:border-slate-500 hover:bg-slate-900/70",
+        "slot flex flex-col items-center justify-center gap-2.5 px-8 text-center",
+        compact ? "py-8" : "h-full min-h-[320px] py-16",
       ].join(" ")}
     >
-      <UploadCloud className={compact ? "h-8 w-8" : "h-12 w-12"} />
-      <span className="text-base font-semibold">{title}</span>
+      <span
+        className={[
+          "flex items-center justify-center rounded-full border transition",
+          compact ? "h-11 w-11" : "h-14 w-14",
+          active ? "border-sky-500 bg-sky-900/40 text-sky-300" : "border-slate-700 bg-slate-900/60 text-slate-400",
+        ].join(" ")}
+      >
+        <UploadCloud className={compact ? "h-6 w-6" : "h-7 w-7"} />
+      </span>
+      <span className="plate-lg text-base text-slate-100">{title}</span>
       <span className="max-w-md text-xs leading-relaxed text-slate-400">{subtitle}</span>
+      <span className="mt-1 flex items-center gap-2">
+        <Lamp tone={active ? "amber" : "idle"} size="sm" blink={active} />
+        <span className="plate text-[10px] text-slate-500">
+          {active ? "Suelta para cargar" : "Arrastra o haz clic"}
+        </span>
+      </span>
     </button>
   );
 }

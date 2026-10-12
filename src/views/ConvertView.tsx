@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { openInViewer } from "../lib/viewer";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
@@ -20,6 +21,7 @@ import { convertFiles, defaultOutputDir, type ConvertProgress, type ConvertResul
 import { useNativeDragDrop } from "../lib/hooks";
 import { extension, fileName, uid } from "../lib/pdf";
 import { DropZone } from "../components/DropZone";
+import { FieldLabel, Key, Lamp, Readout, StationTitle } from "../components/panel";
 
 type FileKind = "pdf" | "office" | "image" | "text" | "unsupported";
 
@@ -226,44 +228,43 @@ export function ConvertView({ deps }: { deps: Deps | null }) {
     return { ok: values.filter((result) => result.ok).length, failed: values.filter((r) => !r.ok).length };
   }, [results]);
 
+  const lamp = busy
+    ? "amber"
+    : error || summary.failed > 0
+      ? "red"
+      : summary.ok > 0
+        ? "green"
+        : "idle";
+
   return (
     <div
       className={[
-        "flex h-full min-h-0 flex-col rounded-xl transition",
-        isOver ? "ring-2 ring-sky-400/80" : "",
+        "flex h-full min-h-0 flex-col",
+        isOver ? "ring-2 ring-inset ring-sky-400/70" : "",
       ].join(" ")}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-2">
-        <div className="flex items-center gap-2 text-sm text-slate-300">
-          <FilePlus2 className="h-4 w-4 text-sky-400" />
-          <span className="font-medium">Convertir a PDF</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={pickFiles}
-            className="flex items-center gap-1.5 rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-sky-500 hover:text-white"
-          >
-            <FilePlus2 className="h-3.5 w-3.5" /> Añadir archivos
-          </button>
-          <button
-            onClick={handleConvert}
-            disabled={!files.length || busy}
-            className="flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
-          >
-            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-            {busy && progress ? `Convirtiendo ${progress.index + 1}/${progress.total}…` : "Convertir todo"}
-          </button>
-        </div>
-      </div>
+      <StationTitle
+        icon={<FilePlus2 className="h-5 w-5" />}
+        name="Convertir a PDF"
+        description="Convierte imágenes, Office, texto y casi cualquier archivo a PDF."
+        lamp={lamp}
+      >
+        <Key onClick={pickFiles}>
+          <FilePlus2 className="h-3.5 w-3.5" /> Añadir archivos
+        </Key>
+      </StationTitle>
 
       {nativeFallback && (
-        <div className="mx-3 mt-3 flex items-start gap-2 rounded-lg border border-sky-700/60 bg-sky-950/40 px-3 py-2 text-xs text-sky-200">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>
-            No se detectó <b>LibreOffice</b>. Word, Excel y PowerPoint se convertirán con el motor
-            interno (o con Microsoft Office si está instalado): se conservará el texto, las tablas y
-            las imágenes, aunque el diseño puede variar.
-          </span>
+        <div className="relay mx-3 mt-3 overflow-hidden rounded-lg border border-amber-700/60">
+          <div className="hazard h-1.5 w-full" aria-hidden="true" />
+          <div className="flex items-start gap-2 bg-amber-950/50 px-3 py-2 text-xs text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              No se detectó <b>LibreOffice</b>. Word, Excel y PowerPoint se convertirán con el motor
+              interno (o con Microsoft Office si está instalado): se conservará el texto, las tablas y
+              las imágenes, aunque el diseño puede variar.
+            </span>
+          </div>
         </div>
       )}
 
@@ -277,29 +278,36 @@ export function ConvertView({ deps }: { deps: Deps | null }) {
           />
         ) : (
           <div className="flex h-full flex-col gap-2">
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-800 bg-slate-900/40">
-              <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2 text-xs text-slate-400">
-                <span>
-                  {files.length} archivo(s)
+            <div className="well flex min-h-0 flex-1 flex-col overflow-hidden">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-3 py-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Readout value={files.length} label="archivo(s)" />
                   {Object.keys(results).length > 0 && (
-                    <span className="ml-2">
-                      · <span className="text-emerald-400">{summary.ok} correctos</span>
+                    <>
+                      <span className="inline-flex items-center gap-1">
+                        <Lamp tone="green" size="sm" />
+                        <span className="text-xs text-emerald-300">{summary.ok} correctos</span>
+                      </span>
                       {summary.failed > 0 && (
-                        <span className="text-rose-400"> · {summary.failed} con error</span>
+                        <span className="inline-flex items-center gap-1">
+                          <Lamp tone="red" size="sm" />
+                          <span className="text-xs text-rose-300">{summary.failed} con error</span>
+                        </span>
                       )}
-                    </span>
+                    </>
                   )}
-                </span>
-                <button
+                </div>
+                <Key
+                  variant="ghost"
+                  size="sm"
                   onClick={() => {
                     setFiles([]);
                     setResults({});
                     setManualDir(null);
                   }}
-                  className="flex items-center gap-1 rounded border border-slate-700 px-2 py-0.5 transition hover:border-rose-500 hover:text-rose-400"
                 >
                   <Trash2 className="h-3 w-3" /> Limpiar
-                </button>
+                </Key>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-slate-800/70">
                 {files.map((file) => {
@@ -316,28 +324,36 @@ export function ConvertView({ deps }: { deps: Deps | null }) {
                         </p>
                       </div>
                       {result?.ok && result.output && (
-                        <button
-                          onClick={() => revealItemInDir(result.output as string)}
-                          className="flex items-center gap-1 rounded border border-emerald-700 px-2 py-0.5 text-[11px] text-emerald-300 transition hover:bg-emerald-900/40"
-                        >
-                          <CheckCircle2 className="h-3 w-3" /> Abrir carpeta
-                        </button>
+                        <>
+                          <Key
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => revealItemInDir(result.output as string)}
+                          >
+                            <CheckCircle2 className="h-3 w-3 text-emerald-400" /> Abrir carpeta
+                          </Key>
+                          <Key variant="ghost" size="sm" onClick={() => openInViewer(result.output as string)}>
+                            Ver en el visor
+                          </Key>
+                        </>
                       )}
                       {result && !result.ok && (
                         <span className="flex items-center gap-1 text-[11px] text-rose-400">
                           <AlertTriangle className="h-3 w-3" /> Error
                         </span>
                       )}
-                      {!result && <span className="text-[11px] text-slate-500">Pendiente</span>}
-                      <button
+                      {!result && <span className="plate text-slate-500">Pendiente</span>}
+                      <Key
+                        variant="ghost"
+                        size="sm"
                         onClick={() =>
                           setFiles((prev) => prev.filter((item) => item.uid !== file.uid))
                         }
-                        className="text-slate-600 transition hover:text-rose-400"
                         title="Quitar"
+                        aria-label="Quitar archivo"
                       >
                         <X className="h-3.5 w-3.5" />
-                      </button>
+                      </Key>
                     </div>
                   );
                 })}
@@ -347,28 +363,34 @@ export function ConvertView({ deps }: { deps: Deps | null }) {
         )}
       </div>
 
-      <footer className="border-t border-slate-800 bg-slate-900/70 px-4 py-3">
-        <div className="flex flex-wrap items-center gap-3">
+      <footer className="panel-flat m-3 mt-0 shrink-0 px-4 py-3">
+        <div className="flex flex-wrap items-end gap-3">
           <div className="min-w-0 flex-1">
-            <label className="mb-1 block text-[11px] font-medium text-slate-400">
-              Carpeta de destino
-            </label>
+            <FieldLabel>Carpeta de destino</FieldLabel>
             <div className="flex items-center gap-2">
               <span
-                className="min-w-0 flex-1 truncate rounded-md border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-400"
+                className="well min-w-0 flex-1 truncate px-2.5 py-2 text-xs text-slate-400"
                 title={outputDir ?? undefined}
               >
                 {outputDir ??
                   "Cada PDF se guarda junto a su archivo original; si vienen de carpetas distintas, elige una."}
               </span>
-              <button
-                onClick={chooseDir}
-                className="flex items-center gap-1.5 rounded-md border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200 transition hover:border-sky-500"
-              >
+              <Key onClick={chooseDir}>
                 <FolderOpen className="h-3.5 w-3.5" /> Cambiar
-              </button>
+              </Key>
             </div>
           </div>
+          <Key
+            variant="primary"
+            onClick={handleConvert}
+            disabled={!files.length || busy}
+            className="px-5 py-2.5 text-sm"
+          >
+            {busy ? <Loader2 className="spinner h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            {busy && progress
+              ? `Convirtiendo ${progress.index + 1}/${progress.total}…`
+              : "Convertir todo"}
+          </Key>
         </div>
         {error && (
           <p className="mt-2 flex items-center gap-1.5 text-xs text-rose-300">

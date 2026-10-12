@@ -3,22 +3,26 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import {
   AlertTriangle,
-  Check,
   ClipboardCopy,
+  ClipboardPaste,
   FileSpreadsheet,
   Loader2,
   Trash2,
 } from "lucide-react";
 import { DataTable } from "../components/ExcelTable";
 import { DragOverlay, DropArea, DropHint } from "../components/ExcelDrop";
+import { FieldLabel, Key, Lamp, Plate, Readout, StationTitle, Toast } from "../components/panel";
 import {
   EXCEL_FILTERS,
   configureClipboardWatch,
+  getPasteStatus,
   listSheets,
+  pasteOriginal,
   readSheet,
   writeClipboard,
   type ClipboardMapped,
   type ClipboardMapping,
+  type PasteStatus,
   type SheetSummary,
   type TableData,
 } from "../lib/excel";
@@ -44,6 +48,7 @@ export function ExcelFilterView() {
   const [selectedValue, setSelectedValue] = useState<string | null>(null);
   const [selectedRowIndex, setSelectedRowIndex] = useState<number | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [paste, setPaste] = useState<PasteStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -119,6 +124,26 @@ export function ExcelFilterView() {
   );
 
   useEffect(() => {
+    let disposed = false;
+    let unlistenStatus: (() => void) | undefined;
+    void getPasteStatus()
+      .then((next) => {
+        if (!disposed) setPaste(next);
+      })
+      .catch(() => {});
+    void listen<PasteStatus>("clipboard-armed", (event) => {
+      setPaste(event.payload);
+    }).then((unlisten) => {
+      if (disposed) unlisten();
+      else unlistenStatus = unlisten;
+    });
+    return () => {
+      disposed = true;
+      unlistenStatus?.();
+    };
+  }, []);
+
+  useEffect(() => {
     const pending = listen<ClipboardMapped>("clipboard-mapped", (event) => {
       const { filterValue, output } = event.payload;
       setError("");
@@ -164,6 +189,7 @@ export function ExcelFilterView() {
     setSelectedValue(null);
     setSelectedRowIndex(null);
     setCopied(null);
+    setPaste(null);
     setFilterColumn(-1);
     setCopyColumn(-1);
     try {
@@ -193,6 +219,7 @@ export function ExcelFilterView() {
     setSelectedValue(null);
     setSelectedRowIndex(null);
     setCopied(null);
+    setPaste(null);
     setFilterColumn(-1);
     setCopyColumn(-1);
     setError("");
@@ -200,12 +227,14 @@ export function ExcelFilterView() {
 
   async function copyRow(index: number) {
     if (!data || copyColumn < 0) return;
-    const value = data.rows[index]?.[copyColumn] ?? "";
+    const row = data.rows[index] ?? [];
+    const value = row[copyColumn] ?? "";
+    const original = filterColumn >= 0 ? (row[filterColumn] ?? "") : "";
     setSelectedRowIndex(index);
     setCopied(value);
     setError("");
     try {
-      await writeClipboard(value);
+      setPaste(await writeClipboard(value, original || undefined));
     } catch (e) {
       setError(String(e));
     }
@@ -222,45 +251,38 @@ export function ExcelFilterView() {
     if (index >= 0) void copyRow(index);
   }
 
+  const headerLamp = loading ? "amber" : error ? "red" : data ? "green" : "idle";
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <DragOverlay visible={isDragging} />
 
-      <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-2">
-        <div className="flex items-center gap-2 text-sm text-slate-300">
-          <ClipboardCopy className="h-4 w-4 text-sky-400" />
-          <span className="font-medium">Filtros + Portapapeles</span>
-          <span className="text-xs text-slate-500">
-            · genera botones por valor y copia datos al instante
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          {loading && <Loader2 className="h-4 w-4 animate-spin text-sky-400" />}
-          <button
-            onClick={pickFile}
-            className="flex items-center gap-1.5 rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-sky-500 hover:text-white"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5" /> {file ? "Cambiar archivo" : "Abrir Excel"}
-          </button>
-        </div>
-      </div>
+      <StationTitle
+        icon={<ClipboardCopy className="h-5 w-5" />}
+        name="Filtros + Portapapeles"
+        description="genera botones por valor y copia datos al instante"
+        lamp={headerLamp}
+      >
+        {loading && <Loader2 className="spinner h-4 w-4 text-sky-400" />}
+        <Key onClick={pickFile}>
+          <FileSpreadsheet className="h-3.5 w-3.5" />
+          {file ? "Cambiar archivo" : "Abrir Excel"}
+        </Key>
+      </StationTitle>
 
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-        <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+        <section className="panel-flat fadein p-4">
           <div className="mb-3 flex items-start justify-between gap-4">
             <div>
-              <h2 className="text-sm font-semibold text-slate-100">Archivo con la tabla</h2>
-              <p className="text-xs text-slate-400">
+              <Plate>Archivo con la tabla</Plate>
+              <p className="mt-0.5 text-xs text-slate-400">
                 Sube un Excel y elige la hoja que contiene los datos.
               </p>
             </div>
             {file && (
-              <button
-                onClick={clearFile}
-                className="flex shrink-0 items-center gap-1.5 rounded-md border border-slate-700 px-2.5 py-1 text-xs text-slate-300 transition hover:border-rose-500 hover:text-rose-400"
-              >
+              <Key variant="ghost" size="sm" onClick={clearFile}>
                 <Trash2 className="h-3.5 w-3.5" /> Vaciar
-              </button>
+              </Key>
             )}
           </div>
 
@@ -274,19 +296,15 @@ export function ExcelFilterView() {
                 onAction={pickFile}
               />
             ) : (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="flex flex-col gap-1.5 text-[11px] font-semibold text-slate-400">
-                  <span>Archivo</span>
-                  <input
-                    value={file.name}
-                    readOnly
-                    className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-2 text-sm text-slate-400 outline-none"
-                  />
+              <div className="well grid gap-3 p-3 sm:grid-cols-2">
+                <label className="block">
+                  <FieldLabel>Archivo</FieldLabel>
+                  <input value={file.name} readOnly className="field" />
                 </label>
-                <label className="flex flex-col gap-1.5 text-[11px] font-semibold text-slate-400">
-                  <span>Hoja</span>
+                <label className="block">
+                  <FieldLabel>Hoja</FieldLabel>
                   <select
-                    className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-slate-100 outline-none focus:border-sky-500"
+                    className="field"
                     value={file.sheetName}
                     onChange={(e) => {
                       const next = { ...file, sheetName: e.target.value };
@@ -304,23 +322,27 @@ export function ExcelFilterView() {
               </div>
             )}
           </DropArea>
-          {loading && <div className="mt-2 text-xs text-slate-400">Cargando datos…</div>}
+          {loading && (
+            <div className="mt-2 flex items-center gap-2 text-xs text-slate-400">
+              <Loader2 className="spinner h-3.5 w-3.5 text-sky-400" /> Cargando datos…
+            </div>
+          )}
         </section>
 
         {data && (
           <>
-            <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+            <section className="panel-flat fadein p-4">
               <div className="mb-3">
-                <h2 className="text-sm font-semibold text-slate-100">Columnas</h2>
-                <p className="text-xs text-slate-400">
+                <Plate>Columnas</Plate>
+                <p className="mt-0.5 text-xs text-slate-400">
                   Elige la columna que genera los botones y la columna cuyo valor se copiará.
                 </p>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
-                <label className="flex flex-col gap-1.5 text-[11px] font-semibold text-slate-400">
-                  <span>Columna para los botones (filtrar)</span>
+                <label className="block">
+                  <FieldLabel>Columna para los botones (filtrar)</FieldLabel>
                   <select
-                    className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-slate-100 outline-none focus:border-sky-500"
+                    className="field"
                     value={filterColumn}
                     onChange={(e) => {
                       setFilterColumn(Number(e.target.value));
@@ -337,10 +359,10 @@ export function ExcelFilterView() {
                     ))}
                   </select>
                 </label>
-                <label className="flex flex-col gap-1.5 text-[11px] font-semibold text-slate-400">
-                  <span>Columna a copiar al portapapeles</span>
+                <label className="block">
+                  <FieldLabel>Columna a copiar al portapapeles</FieldLabel>
                   <select
-                    className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-slate-100 outline-none focus:border-sky-500"
+                    className="field"
                     value={copyColumn}
                     onChange={(e) => setCopyColumn(Number(e.target.value))}
                   >
@@ -355,27 +377,18 @@ export function ExcelFilterView() {
               </div>
 
               <div className="mt-4 flex flex-wrap items-end gap-4">
-                <label className="flex max-w-[190px] flex-col gap-1.5 text-[11px] font-semibold text-slate-400">
-                  <span>Máximo de botones</span>
+                <label className="block w-[190px]">
+                  <FieldLabel>Máximo de botones</FieldLabel>
                   <input
                     type="number"
                     min={1}
                     value={maxButtons}
                     onChange={(e) => setMaxButtons(Math.max(1, Number(e.target.value) || 1))}
-                    className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-slate-100 outline-none focus:border-sky-500"
+                    className="field"
                   />
                 </label>
                 {filterColumn >= 0 && (
-                  <span
-                    className={[
-                      "rounded-full border px-3 py-1 text-xs font-bold",
-                      exceedsLimit
-                        ? "border-rose-700 bg-rose-950/50 text-rose-300"
-                        : "border-slate-800 bg-slate-950/60 text-slate-400",
-                    ].join(" ")}
-                  >
-                    {uniqueValues.length} valores únicos
-                  </span>
+                  <Readout value={uniqueValues.length} label="valores únicos" />
                 )}
                 {copyColumn < 0 && filterColumn >= 0 && (
                   <span className="text-xs text-slate-400">
@@ -384,107 +397,190 @@ export function ExcelFilterView() {
                 )}
               </div>
 
-              <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-slate-800 pt-4">
-                <label className="flex cursor-pointer select-none items-center gap-3">
-                  <input
-                    type="checkbox"
-                    checked={autoCopy}
-                    disabled={filterColumn < 0 || copyColumn < 0}
-                    onChange={(e) => setAutoCopy(e.target.checked)}
-                    className="h-4 w-4 accent-sky-500"
-                  />
-                  <span className="flex flex-col gap-0.5">
-                    <strong className="text-sm font-semibold text-slate-100">
-                      Copiado automático
-                    </strong>
-                    <small className="max-w-2xl text-xs font-normal text-slate-400">
-                      Mientras esta sección esté abierta, al copiar en otra app un valor de la
-                      columna de filtros se reemplaza por el valor a copiar. Desactívalo para volver
-                      al copiado manual.
-                    </small>
+              <div className="mt-4 flex flex-wrap items-start gap-3 border-t border-slate-800 pt-4">
+                <Key
+                  className="key--toggle"
+                  aria-pressed={autoCopy}
+                  disabled={filterColumn < 0 || copyColumn < 0}
+                  onClick={() => setAutoCopy(!autoCopy)}
+                >
+                  <Lamp tone={autoActive ? "green" : "idle"} size="sm" blink={autoActive} />
+                  Copiado automático
+                </Key>
+                <span className="max-w-2xl flex-1">
+                  <small className="text-xs font-normal text-slate-400">
+                    Mientras esta sección esté abierta, al copiar en otra app un valor de la
+                    columna de filtros se reemplaza por el valor a copiar. Con{" "}
+                    <strong className="text-slate-300">Ctrl+V</strong> pegas el valor mapeado y
+                    con <strong className="text-slate-300">Ctrl+Shift+V</strong> el valor original
+                    que copiaste. Desactívalo para volver al copiado manual.
+                  </small>
+                </span>
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                {autoActive ? (
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                    <Lamp tone="green" size="sm" /> Activo
                   </span>
-                </label>
-                {autoActive && (
-                  <span className="flex items-center gap-1 rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-300">
-                    <Check className="h-3.5 w-3.5" /> Activo
-                  </span>
-                )}
-                {autoCopy && !autoActive && (
+                ) : autoCopy ? (
                   <span className="text-xs text-slate-400">
                     Configura y elige ambas columnas para activarlo.
                   </span>
+                ) : (
+                  <span className="flex items-center gap-1.5 text-xs text-slate-400">
+                    <Lamp tone="idle" size="sm" /> Inactivo
+                  </span>
                 )}
+                <Readout value={autoMappings.length} label="mapeos" />
               </div>
             </section>
 
             {filterColumn >= 0 && (
-              <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+              <section className="panel-flat fadein p-4">
                 <div className="mb-3 flex items-start justify-between gap-4">
                   <div>
-                    <h2 className="text-sm font-semibold text-slate-100">Filtros</h2>
-                    <p className="text-xs text-slate-400">
+                    <Plate>Filtros</Plate>
+                    <p className="mt-0.5 text-xs text-slate-400">
                       Al hacer clic se filtra la tabla y se copia el primer valor encontrado. Luego
                       puedes elegir otra fila en la tabla.
                     </p>
                   </div>
                   {copied != null && (
                     <span
-                      className="flex max-w-[320px] shrink-0 items-center gap-1 truncate rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-300"
+                      className="well flex max-w-[320px] shrink-0 items-center gap-1.5 truncate px-3 py-1 text-xs font-bold text-emerald-300"
                       title={copied}
                     >
-                      <Check className="h-3.5 w-3.5" /> Copiado: {copied || "(vacío)"}
+                      <Lamp tone="green" size="sm" />
+                      <span className="truncate">Copiado: {copied || "(vacío)"}</span>
                     </span>
                   )}
                 </div>
 
+                <div className="well mb-4 grid gap-3 p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Lamp
+                      tone={paste?.armed ? (paste.hotkey ? "green" : "amber") : "idle"}
+                      size="sm"
+                      blink={paste?.armed ?? false}
+                    />
+                    <span className="text-xs font-bold text-slate-200">
+                      {paste?.armed
+                        ? paste.hotkey
+                          ? "Dos valores listos"
+                          : "Dos valores listos (sin atajo)"
+                        : "Sin valor armado"}
+                    </span>
+                    <span className="flex-1 text-[11px] font-normal text-slate-400">
+                      {paste?.armed
+                        ? paste.hotkey
+                          ? `Ctrl+V pega el valor mapeado y ${paste.shortcut} pega el valor original.`
+                          : `${paste.shortcut} no quedó registrado. Usa el botón Pegar.`
+                        : "Copia en otra app un valor de la columna de filtros (o haz clic en una fila) para tener los dos valores a mano."}
+                    </span>
+                  </div>
+
+                  {paste?.hotkeyError && (
+                    <div className="flex items-start gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                      <span>{paste.hotkeyError}</span>
+                    </div>
+                  )}
+                  {paste?.pasteError && (
+                    <div className="flex items-start gap-2 rounded border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-300" />
+                      <span>{paste.pasteError}</span>
+                    </div>
+                  )}
+
+                  {paste?.armed && paste.original && paste.mapped && (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="block">
+                        <FieldLabel>Ctrl+V · valor mapeado</FieldLabel>
+                        <input readOnly className="field font-semibold" value={paste.mapped} />
+                      </label>
+                      <div>
+                        <FieldLabel>{paste.shortcut} · valor original</FieldLabel>
+                        <div className="flex gap-2">
+                          <input readOnly className="field" value={paste.original} />
+                          <Key
+                            size="sm"
+                            onClick={() =>
+                              void pasteOriginal()
+                                .then((next) => setPaste(next))
+                                .catch((e) => setError(String(e)))
+                            }
+                          >
+                            <ClipboardPaste className="h-3.5 w-3.5" /> Pegar
+                          </Key>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 {exceedsLimit ? (
-                  <div className="rounded-lg border border-amber-700 bg-amber-950/50 px-3.5 py-2.5 text-sm text-amber-200">
-                    Esta columna tiene {uniqueValues.length} valores únicos y supera el límite de{" "}
-                    {maxButtons}. Elige otra columna o aumenta el límite si realmente lo necesitas.
+                  <div className="well flex items-start gap-2 px-3.5 py-2.5 text-sm text-amber-200">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                    <span>
+                      Esta columna tiene {uniqueValues.length} valores únicos y supera el límite de{" "}
+                      {maxButtons}. Elige otra columna o aumenta el límite si realmente lo necesitas.
+                    </span>
                   </div>
                 ) : uniqueValues.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-700 bg-slate-900/40 p-5 text-center text-sm text-slate-400">
+                  <div className="well border-dashed p-5 text-center text-sm text-slate-400">
                     La columna no tiene valores para mostrar.
                   </div>
                 ) : (
                   <div className="flex flex-wrap gap-2">
-                    {uniqueValues.map(({ value, count }) => (
-                      <button
-                        key={value}
-                        onClick={() => handleFilterClick(value)}
-                        className={[
-                          "flex max-w-[300px] items-center gap-2 rounded-lg border px-3 py-2 text-[13px] transition",
-                          selectedValue === value
-                            ? "border-sky-500 bg-sky-600 text-white shadow"
-                            : "border-slate-700 bg-slate-950/50 text-slate-200 hover:border-sky-500 hover:bg-sky-500/10",
-                        ].join(" ")}
-                      >
-                        <span className="truncate font-semibold">{value}</span>
-                        <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] opacity-80">
-                          {count}
-                        </span>
-                      </button>
-                    ))}
+                    {uniqueValues.map(({ value, count }) => {
+                      const active = selectedValue === value;
+                      return (
+                        <Key
+                          key={value}
+                          size="sm"
+                          variant={active ? "primary" : "default"}
+                          aria-pressed={active}
+                          onClick={() => handleFilterClick(value)}
+                          className="max-w-[300px]"
+                          title={value}
+                        >
+                          <Lamp tone={active ? "green" : "idle"} size="sm" />
+                          <span className="truncate font-semibold">{value}</span>
+                          <span
+                            className={[
+                              "rounded px-1.5 py-0.5 text-[10px]",
+                              active ? "bg-black/20" : "bg-white/10 opacity-80",
+                            ].join(" ")}
+                          >
+                            {count}
+                          </span>
+                        </Key>
+                      );
+                    })}
                   </div>
                 )}
               </section>
             )}
 
-            <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+            <section className="panel-flat fadein p-4">
               <div className="mb-3 flex items-start justify-between gap-4">
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-100">Datos</h2>
-                  <p className="text-xs text-slate-400">
+                  <Plate>Datos</Plate>
+                  <p className="mt-0.5 text-xs text-slate-400">
                     {selectedValue == null
                       ? `${view.total} filas. Mostrando hasta ${MAX_PREVIEW_ROWS}.`
                       : `${view.total} filas con ${data.headers[filterColumn] ?? ""} = "${selectedValue}".`}
                     {copyColumn >= 0 && " Haz clic en una fila para copiar ese valor."}
                   </p>
                 </div>
-                <span className="flex shrink-0 items-center gap-1 rounded-full bg-slate-950/60 px-3 py-1 text-xs font-medium text-slate-300">
-                  <ClipboardCopy className="h-3.5 w-3.5" />{" "}
-                  {data.headers[copyColumn] ?? "Sin columna"}
-                </span>
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                  <Readout value={view.total} label="filas" />
+                  <span className="well flex items-center gap-1.5 px-3 py-1 text-xs text-slate-300">
+                    <ClipboardCopy className="h-3.5 w-3.5 text-sky-400" />{" "}
+                    {data.headers[copyColumn] ?? "Sin columna"}
+                  </span>
+                </div>
               </div>
               <DataTable
                 headers={data.headers}
@@ -498,14 +594,9 @@ export function ExcelFilterView() {
             </section>
           </>
         )}
-
-        {error && (
-          <div className="flex items-start gap-2 rounded-xl border border-rose-700 bg-rose-950/50 px-3.5 py-2.5 text-sm text-rose-200">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
       </div>
+
+      {error && <Toast tone="red" message={error} onClose={() => setError("")} />}
     </div>
   );
 }

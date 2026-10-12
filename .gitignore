@@ -15,6 +15,17 @@ release/
 examples/
 test-data/
 
+# Carpeta de entrega local (incluye .exe y guías) y artefactos de herramientas de IA
+entrega-office-manager/
+.impeccable/
+.agents/
+skills-lock.json
+
+# Configuración local de la API de facturación (token/IP) — no publicar
+.env
+.env.local
+.env.*.local
+
 # Archivos temporales de Office
 ~$*
 

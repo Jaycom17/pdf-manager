@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { openInViewer } from "../lib/viewer";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
-  AlertTriangle,
-  CheckCircle2,
   FilePlus2,
   FolderOpen,
   Layers,
   Loader2,
   Scissors,
-  X,
   Zap,
 } from "lucide-react";
 import {
@@ -25,6 +23,7 @@ import type { OutputItem, SourceDoc } from "../lib/types";
 import { DropZone } from "../components/DropZone";
 import { OutputPanel } from "../components/OutputPanel";
 import { SourcePages } from "../components/SourcePages";
+import { FieldLabel, Key, Lamp, StationTitle, Toast } from "../components/panel";
 
 type Mode = "merge" | "split";
 
@@ -250,51 +249,42 @@ export function BuilderView({ mode }: { mode: Mode }) {
   };
 
   const outputDir = manualDir ?? detectedDir;
+  const lamp =
+    status.kind === "working"
+      ? "amber"
+      : status.kind === "ok"
+        ? "green"
+        : status.kind === "error"
+          ? "red"
+          : "idle";
 
   return (
-    <div
-      className={[
-        "flex h-full min-h-0 flex-col rounded-xl transition",
-        isOver ? "ring-2 ring-sky-400/80" : "",
-      ].join(" ")}
-    >
-      <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-2">
-        <div className="flex items-center gap-2 text-sm text-slate-300">
-          {mode === "merge" ? (
-            <Layers className="h-4 w-4 text-sky-400" />
-          ) : (
-            <Scissors className="h-4 w-4 text-sky-400" />
-          )}
-          <span className="font-medium">
-            {mode === "merge" ? "Unir PDFs" : "Separar / extraer páginas"}
-          </span>
-          {mode === "merge" && sources.length > 0 && (
-            <span className="text-xs text-slate-500">
-              · {sources.length} archivo(s) abiertos en orden
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          {busy && <Loader2 className="h-4 w-4 animate-spin text-sky-400" />}
-          {mode === "merge" && sources.length > 0 && (
-            <button
-              onClick={quickMerge}
-              disabled={busy}
-              title="Añade todas las páginas de todos los PDFs en el orden actual y genera el PDF"
-              className="flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
-            >
-              <Zap className="h-3.5 w-3.5" /> Unir todo rápido
-            </button>
-          )}
-          <button
-            onClick={pickFiles}
-            className="flex items-center gap-1.5 rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-sky-500 hover:text-white"
+    <div className="flex h-full min-h-0 flex-col">
+      <StationTitle
+        icon={mode === "merge" ? <Layers className="h-5 w-5" /> : <Scissors className="h-5 w-5" />}
+        name={mode === "merge" ? "Unir PDFs" : "Separar / extraer páginas"}
+        description={
+          mode === "merge"
+            ? "Elige en qué orden van las páginas de todos tus PDFs y genera uno solo."
+            : "Elige qué páginas formarán el documento nuevo."
+        }
+        lamp={lamp}
+      >
+        {busy && <Loader2 className="spinner h-4 w-4 text-sky-400" />}
+        {mode === "merge" && sources.length > 0 && (
+          <Key
+            onClick={quickMerge}
+            disabled={busy}
+            title="Añade todas las páginas de todos los PDFs en el orden actual y genera el PDF"
           >
-            <FilePlus2 className="h-3.5 w-3.5" />
-            {mode === "merge" ? "Añadir PDFs" : "Abrir PDF"}
-          </button>
-        </div>
-      </div>
+            <Zap className="h-3.5 w-3.5 text-sky-400" /> Unir todo rápido
+          </Key>
+        )}
+        <Key onClick={pickFiles}>
+          <FilePlus2 className="h-3.5 w-3.5" />
+          {mode === "merge" ? "Añadir PDFs" : "Abrir PDF"}
+        </Key>
+      </StationTitle>
 
       <div className="min-h-0 flex-1 overflow-hidden p-3">
         {sources.length === 0 ? (
@@ -323,93 +313,73 @@ export function BuilderView({ mode }: { mode: Mode }) {
               ))}
             </main>
 
-            <aside className="flex w-80 shrink-0 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/60">
+            <aside className="panel flex w-80 shrink-0 overflow-hidden">
               <OutputPanel items={output} onChange={setOutput} />
             </aside>
           </div>
         )}
       </div>
 
-      <footer className="border-t border-slate-800 bg-slate-900/70 px-4 py-3">
+      <footer className="panel-flat mt-3 shrink-0 px-4 py-3">
         <div className="flex flex-wrap items-end gap-3">
           <div className="w-52">
-            <label className="mb-1 block text-[11px] font-medium text-slate-400">
-              Nombre del archivo
-            </label>
+            <FieldLabel>Nombre del archivo</FieldLabel>
             <input
               value={name}
               onChange={(event) => {
                 setName(event.target.value);
                 setNameTouched(true);
               }}
-              className="w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-slate-100 outline-none focus:border-sky-500"
+              className="field"
             />
           </div>
           <div className="min-w-0 flex-1">
-            <label className="mb-1 block text-[11px] font-medium text-slate-400">
-              Carpeta de destino
-            </label>
+            <FieldLabel>Carpeta de destino</FieldLabel>
             <div className="flex items-center gap-2">
               <span
-                className="min-w-0 flex-1 truncate rounded-md border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-400"
+                className="min-w-0 flex-1 truncate rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-2 text-xs text-slate-400"
                 title={outputDir ?? undefined}
               >
                 {outputDir ?? "Selecciona una carpeta (los archivos están en carpetas distintas)"}
               </span>
-              <button
-                onClick={chooseDir}
-                className="flex items-center gap-1.5 rounded-md border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200 transition hover:border-sky-500"
-              >
+              <Key onClick={chooseDir}>
                 <FolderOpen className="h-3.5 w-3.5" /> Cambiar
-              </button>
+              </Key>
             </div>
           </div>
-          <button
-            onClick={handleSave}
-            disabled={!output.length}
-            className="flex items-center gap-2 rounded-md bg-sky-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
-          >
+          <Key variant="primary" onClick={handleSave} disabled={!output.length} className="px-5 py-2.5 text-sm">
             {mode === "merge" ? "Unir y guardar" : "Guardar selección"}
-          </button>
+          </Key>
         </div>
 
-        <div className="mt-2 flex min-h-[20px] items-center gap-2 text-xs">
-          {status.kind === "working" && (
-            <>
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
-              <span className="text-slate-400">{status.message}</span>
-            </>
-          )}
-          {status.kind === "error" && (
-            <>
-              <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />
-              <span className="text-rose-300">{status.message}</span>
-            </>
-          )}
+        <div className="mt-2.5 flex min-h-[22px] items-center gap-2 text-xs">
+          <Lamp tone={lamp} size="sm" blink={status.kind === "working"} />
+          {status.kind === "working" && <span className="text-slate-400">{status.message}</span>}
+          {status.kind === "error" && <span className="text-rose-300">{status.message}</span>}
           {status.kind === "ok" && (
             <>
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
               <span className="text-emerald-300">{status.message}</span>
-              <button
-                onClick={() => revealItemInDir(status.output)}
-                className="rounded border border-emerald-700 px-2 py-0.5 text-emerald-300 transition hover:bg-emerald-900/40"
-              >
+              <Key variant="ghost" size="sm" onClick={() => revealItemInDir(status.output)}>
                 Abrir carpeta
-              </button>
+              </Key>
+              <Key variant="ghost" size="sm" onClick={() => openInViewer(status.output)}>
+                Ver en el visor
+              </Key>
             </>
+          )}
+          {status.kind === "idle" && (
+            <span className="text-slate-500">
+              {output.length
+                ? `${output.length} página(s) listas para guardar.`
+                : mode === "merge"
+                  ? "Añade PDFs y elige las páginas para empezar."
+                  : "Abre un PDF y elige las páginas para empezar."}
+            </span>
           )}
         </div>
       </footer>
 
-      {notice && (
-        <div className="fadein fixed bottom-4 right-4 z-50 flex max-w-sm items-start gap-2 rounded-lg border border-amber-700/60 bg-amber-950/90 px-3 py-2 text-xs text-amber-200 shadow-xl">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span className="flex-1">{notice}</span>
-          <button onClick={() => setNotice(null)} className="text-amber-300 hover:text-white">
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
+      {notice && <Toast tone="amber" message={notice} onClose={() => setNotice(null)} />}
     </div>
   );
 }

@@ -7,6 +7,7 @@ Aplicación de escritorio (Tauri 2 + React + Rust) para trabajar con PDFs y arch
 ### PDF
 
 - **Unir PDFs**: suelta varios PDFs; se muestran desplegados uno debajo de otro y haces clic en las páginas en el orden exacto en que quieres unirlas. También puedes añadir un archivo completo de una vez.
+- **Unir por carpeta**: elige una carpeta y en un clic une todos sus PDFs en un solo archivo, ordenando las variantes por un patrón. Trae presets (p. ej. facturas `SJP0000123456-T.pdf` antes que `SJP0000123456.pdf`, ignorando ceros) y un modo personalizado con regex (grupo `base` obligatorio y `variant` opcional) y el orden de variantes. Muestra una vista previa del orden y omite los archivos que no coincidan.
 - **Separar / extraer**: elige páginas concretas de un PDF para generar un documento nuevo.
 - **Convertir a PDF**:
   - **Nativo (sin dependencias)**: TXT, CSV/TSV (como tabla), JSON, XML, YAML, Markdown y prácticamente cualquier archivo de texto o de código.
@@ -22,7 +23,19 @@ Aplicación de escritorio (Tauri 2 + React + Rust) para trabajar con PDFs y arch
 - **Filtros + Portapapeles**: carga una hoja, elige una columna para generar botones de valores únicos y otra columna a copiar. Al hacer clic en un valor se filtra la tabla y se copia el valor asociado. Con el **copiado automático** activado, copiar en otra aplicación un valor de la columna de filtros lo reemplaza en el portapapeles por el valor configurado.
 - Vista previa de la tabla, conteo de valores, límite de botones y estado del copiado.
 
-La navegación es un menú lateral con dos secciones: **PDF** y **Excel**.
+La navegación es un menú lateral con las secciones: **PDF**, **Excel**, **Nueva EPS** y **Facturación**.
+
+### Nueva EPS
+
+- **Devoluciones**: carga las glosas, la plantilla de cargue y (si aplica) la carpeta con los PDFs de facturas; arma la respuesta según el **código de devolución** de cada fila, y genera el Excel de glosas actualizado, la plantilla de cargue y un reporte de avisos.
+- **Según el código de devolución**: las plantillas están indexadas por código (DE1601, DE4401, DE5001, DE5601… de la Resolución 2284 de 2023, más códigos propios). Solo **DE1601** usa un mensaje distinto por tipo de documento (CC, CN, RC, TI) y busca los PDFs para extraer las autorizaciones (POS); los demás códigos solo aplican su texto. Un código sin plantilla usa la **genérica** y queda marcado con aviso.
+- **Genera siempre que puede**: si la API del contrato no responde, si no se encuentra o no se puede leer un PDF, o si no se extrae ninguna autorización (POS), la fila se genera igualmente con los demás datos y el problema queda registrado como aviso (no vacía el Excel).
+- Las **plantillas por código** (`{date}` y `{autorizaciones}` disponibles cuando el código extrae soportes) se guardan automáticamente y se conservan al cerrar el programa.
+- **Códigos de respuesta por listas**: además del código por defecto (normalmente `999`), se pueden definir listas de facturas asociadas a un código de respuesta distinto; las facturas que no estén en ninguna lista usan el código por defecto.
+
+### Facturación
+
+- **Extraer ingreso**: consulta en la API el número de ingreso de cada factura.
 
 ## Requisitos
 
@@ -53,11 +66,11 @@ Para Windows, compila en Windows (o con un runner `windows-latest` de GitHub Act
 ```
 src/                      Interfaz React (menú lateral: PDF y Excel)
 src/components/           Componentes compartidos (nav, drop zones, tablas…)
-src/views/                Vistas PDF (Unir/Separar/Convertir) y Excel (Unir/Filtros)
-src/lib/                  Clientes Tauri, pdf.js y hooks de arrastrar y soltar
+src/views/                Vistas (PDF, Excel, Nueva EPS y Facturación)
+src/lib/                  Clientes Tauri, pdf.js, lógica de unión por carpeta y hooks de arrastrar y soltar
 src-tauri/src/
   commands.rs             Comandos IPC y resolución de rutas de salida
-  pdf_ops.rs              Unir / extraer páginas (lopdf)
+  pdf_ops.rs              Unir / unir carpeta completa / extraer páginas (lopdf)
   text_pdf.rs             Generador de PDF de texto (fuentes base14) con soporte de imágenes
   image_pdf.rs            Imágenes a PDF
   office.rs               Conversión nativa de DOCX/XLSX/XLS/ODS/PPTX/ODT/ODP/RTF/HTML

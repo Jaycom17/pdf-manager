@@ -1,8 +1,8 @@
 import { useState } from "react";
+import { openInViewer } from "../lib/viewer";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
-  AlertTriangle,
   CheckCircle2,
   FilePlus2,
   FileText,
@@ -12,6 +12,15 @@ import {
 } from "lucide-react";
 import { DataTable } from "../components/ExcelTable";
 import { DropZone } from "../components/DropZone";
+import {
+  Key,
+  Lamp,
+  Meter,
+  Plate,
+  Readout,
+  StationTitle,
+  Toast,
+} from "../components/panel";
 import { inspectPdf } from "../lib/backend";
 import { useNativeDragDrop } from "../lib/hooks";
 import { extension, fileDir, fileName, fileStem, openPdf } from "../lib/pdf";
@@ -157,41 +166,21 @@ export function OcrPdfView() {
   const scannedCount = pages.filter((page) => page.kind === "ocr").length;
   const percentage =
     progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
+  const lamp = busy ? "amber" : result ? "green" : error ? "red" : "idle";
 
   return (
-    <div
-      className={[
-        "flex h-full min-h-0 flex-col rounded-xl transition",
-        isOver ? "ring-2 ring-sky-400/80" : "",
-      ].join(" ")}
-    >
-      <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-2">
-        <div className="flex items-center gap-2 text-sm text-slate-300">
-          <ScanText className="h-4 w-4 text-sky-400" />
-          <span className="font-medium">PDF con OCR</span>
-          <span className="text-xs text-slate-500">
-            · convierte las partes escaneadas en texto buscable sin cambiar el aspecto
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          {busy && <Loader2 className="h-4 w-4 animate-spin text-sky-400" />}
-          {file && (
-            <button
-              onClick={convert}
-              disabled={busy}
-              className="flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
-            >
-              <ScanText className="h-3.5 w-3.5" /> Convertir
-            </button>
-          )}
-          <button
-            onClick={pickFile}
-            className="flex items-center gap-1.5 rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-sky-500 hover:text-white"
-          >
-            <FilePlus2 className="h-3.5 w-3.5" /> {file ? "Cambiar PDF" : "Abrir PDF"}
-          </button>
-        </div>
-      </div>
+    <div className="flex h-full min-h-0 flex-col">
+      <StationTitle
+        icon={<ScanText className="h-5 w-5" />}
+        name="PDF con OCR"
+        description="convierte las partes escaneadas en texto buscable sin cambiar el aspecto"
+        lamp={lamp}
+      >
+        {busy && <Loader2 className="spinner h-4 w-4 text-sky-400" />}
+        <Key onClick={pickFile}>
+          <FilePlus2 className="h-3.5 w-3.5" /> {file ? "Cambiar PDF" : "Abrir PDF"}
+        </Key>
+      </StationTitle>
 
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
         {!file ? (
@@ -202,63 +191,58 @@ export function OcrPdfView() {
             subtitle="Se conserva el documento original y se añade una capa de texto invisible sobre lo escaneado, de forma que el PDF queda buscable y copiable."
           />
         ) : (
-          <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+          <section className="panel fadein p-4">
             <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-500/15 text-rose-300">
+              <span className="well flex h-9 w-9 shrink-0 items-center justify-center text-rose-300">
                 <FileText className="h-4 w-4" />
               </span>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold text-slate-100" title={file.path}>
                   {file.name}
                 </p>
-                <p className="text-xs text-slate-400">{file.numPages} páginas</p>
+                <p className="flex items-center gap-2 text-xs text-slate-400">
+                  <Readout value={file.numPages} label="páginas" />
+                </p>
               </div>
-              <button
+              <Key
+                variant="ghost"
+                size="sm"
                 onClick={() => {
                   setFile(null);
                   setPages([]);
                   setResult(null);
                   setError("");
                 }}
-                className="flex items-center gap-1.5 rounded-md border border-slate-700 px-2.5 py-1 text-xs text-slate-300 transition hover:border-rose-500 hover:text-rose-400"
               >
                 <Trash2 className="h-3.5 w-3.5" /> Quitar
-              </button>
+              </Key>
             </div>
           </section>
         )}
 
         {busy && (
-          <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
-            <div className="mb-2 flex items-center justify-between text-xs text-slate-300">
-              <span className="truncate">
-                Página {progress.page}/{progress.total} · {progress.phase}
+          <section className="panel fadein px-4 py-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-2">
+                <Lamp tone="amber" size="sm" blink />
+                <Plate>
+                  Página {progress.page}/{progress.total}
+                </Plate>
+                <span className="text-xs text-slate-400">{progress.phase}</span>
               </span>
-              <span>{percentage}%</span>
+              <Readout value={`${percentage}%`} label="avance" />
             </div>
-            <div className="h-2 overflow-hidden rounded-full bg-slate-800">
-              <div
-                className="h-full rounded-full bg-sky-500 transition-all"
-                style={{ width: `${percentage}%` }}
-              />
-            </div>
+            <Meter value={progress.done} total={progress.total} tone="amber" />
           </section>
         )}
 
-        {error && (
-          <div className="flex items-start gap-2 rounded-xl border border-rose-700 bg-rose-950/50 px-3.5 py-2.5 text-sm text-rose-200">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-
         {pages.length > 0 && (
-          <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
-            <div className="mb-3">
-              <h2 className="text-sm font-semibold text-slate-100">Páginas</h2>
+          <section className="well fadein p-4">
+            <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <Plate className="text-slate-300">Páginas</Plate>
+              <Readout value={scannedCount} label="escaneadas" />
               <p className="text-xs text-slate-400">
-                {scannedCount} página(s) escaneada(s) reconocidas · las que ya tenían texto se dejan
-                intactas.
+                las que ya tenían texto se dejan intactas.
               </p>
             </div>
             <DataTable
@@ -275,16 +259,17 @@ export function OcrPdfView() {
         )}
 
         {result && (
-          <section className="rounded-xl border border-emerald-800 bg-emerald-950/30 p-4">
+          <section className="panel fadein relative overflow-hidden p-4 pt-5">
+            <div className="hazard absolute inset-x-0 top-0 h-1.5" aria-hidden="true" />
             <div className="flex items-center gap-2 text-sm text-emerald-200">
-              <CheckCircle2 className="h-4 w-4" />
+              <CheckCircle2 className="h-4 w-4 text-emerald-400" />
               <span className="font-semibold">PDF generado</span>
-              <button
-                onClick={() => revealItemInDir(result)}
-                className="rounded border border-emerald-700 px-2 py-0.5 text-[11px] transition hover:bg-emerald-900/40"
-              >
+              <Key variant="ghost" size="sm" onClick={() => revealItemInDir(result)}>
                 Abrir carpeta
-              </button>
+              </Key>
+              <Key variant="ghost" size="sm" onClick={() => openInViewer(result)}>
+                Ver en el visor
+              </Key>
             </div>
             <code className="mt-2 block truncate text-xs text-emerald-100" title={result}>
               {result}
@@ -293,22 +278,26 @@ export function OcrPdfView() {
         )}
       </div>
 
-      <footer className="border-t border-slate-800 bg-slate-900/70 px-4 py-3">
+      <footer className="panel-flat mt-3 shrink-0 px-4 py-3">
         <div className="flex items-center justify-between gap-3">
-          <span className="text-xs text-slate-400">
+          <span className="flex items-center gap-2 text-xs text-slate-400">
+            <Lamp tone={lamp} size="sm" blink={busy} />
             {file
               ? "Elige dónde guardar el PDF con texto al convertir."
               : "Arrastra o abre un PDF para empezar."}
           </span>
-          <button
+          <Key
+            variant="primary"
             onClick={convert}
             disabled={!file || busy}
-            className="shrink-0 rounded-md bg-sky-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
+            className="shrink-0 px-4 py-2 text-sm"
           >
             {busy ? "Procesando…" : "Convertir a PDF con texto"}
-          </button>
+          </Key>
         </div>
       </footer>
+
+      {error && <Toast tone="red" message={error} onClose={() => setError("")} />}
     </div>
   );
 }

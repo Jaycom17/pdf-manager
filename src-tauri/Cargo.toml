@@ -31,6 +31,8 @@ zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
 quick-xml = { version = "0.42.0", default-features = false }
 calamine = "0.36.1"
 rust_xlsxwriter = "0.99.0"
+umya-spreadsheet = "2"
+tauri-plugin-global-shortcut = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
@@ -39,7 +41,9 @@ windows = { version = "0.61", features = [
     "Graphics_Imaging",
     "Media_Ocr",
     "Storage_Streams",
+    "Win32_Foundation",
     "Win32_System_WinRT",
+    "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
 

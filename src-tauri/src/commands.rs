@@ -76,6 +76,16 @@ pub async fn build_pdf(items: Vec<BuildItem>, output_path: String) -> Result<Str
 }
 
 #[tauri::command]
+pub async fn merge_pdfs(paths: Vec<String>, output_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        pdf_ops::build_full(&paths, Path::new(&output_path))?;
+        Ok(output_path)
+    })
+    .await
+    .map_err(|e| format!("No se pudo unir los PDFs: {e}"))?
+}
+
+#[tauri::command]
 pub fn default_output_dir(paths: Vec<String>) -> Option<String> {
     let mut dir: Option<PathBuf> = None;
     for path in paths {
@@ -102,6 +112,14 @@ pub fn unique_output_path(dir: String, filename: String) -> Result<String, Strin
         .to_string())
 }
 
+/// Crea (si hace falta) la carpeta indicada y devuelve su ruta.
+#[tauri::command]
+pub fn ensure_dir(path: String) -> Result<String, String> {
+    std::fs::create_dir_all(&path)
+        .map_err(|e| format!("No se pudo crear la carpeta «{path}»: {e}"))?;
+    Ok(path)
+}
+
 #[tauri::command]
 pub async fn read_file(path: String) -> Result<tauri::ipc::Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -111,6 +129,51 @@ pub async fn read_file(path: String) -> Result<tauri::ipc::Response, String> {
     })
     .await
     .map_err(|e| format!("No se pudo leer el archivo: {e}"))?
+}
+
+#[tauri::command]
+pub async fn write_file(path: String, bytes: Vec<u8>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::write(&path, &bytes).map_err(|e| format!("No se pudo guardar «{path}»: {e}"))
+    })
+    .await
+    .map_err(|e| format!("No se pudo guardar el archivo: {e}"))?
+}
+
+#[tauri::command]
+pub async fn delete_files(paths: Vec<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        for path in paths {
+            if path.trim().is_empty() {
+                continue;
+            }
+            match std::fs::remove_file(&path) {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("No se pudo borrar «{path}»: {error}")),
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("No se pudieron borrar los archivos: {e}"))?
+}
+
+#[tauri::command]
+pub fn rename_file(from: String, to: String) -> Result<String, String> {
+    let from_path = PathBuf::from(&from);
+    let to_path = PathBuf::from(&to);
+    if from_path == to_path {
+        return Ok(to);
+    }
+    if !from_path.exists() {
+        return Err(format!("No existe el archivo «{from}»"));
+    }
+    if to_path.exists() {
+        return Err(format!("Ya existe un archivo llamado «{to}»"));
+    }
+    move_file(&from_path, &to_path)?;
+    Ok(to)
 }
 
 #[tauri::command]

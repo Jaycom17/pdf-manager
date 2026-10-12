@@ -3,6 +3,7 @@ import type { MouseEvent } from "react";
 import { CheckSquare, ChevronDown, FileText, MousePointerClick, X } from "lucide-react";
 import type { SourceDoc } from "../lib/types";
 import { PageThumb } from "./PageThumb";
+import { Key, Lamp, Readout } from "./panel";
 
 type SourcePagesProps = {
   source: SourceDoc;
@@ -33,7 +34,6 @@ export function SourcePages({
   const pages = Array.from({ length: source.numPages }, (_, index) => index + 1);
 
   const handlePageClick = (page: number, event: MouseEvent<HTMLDivElement>) => {
-    // Ctrl/Cmd permite marcar páginas sueltas; el clic normal hace rango.
     if (event.ctrlKey || event.metaKey) {
       setSelected((prev) =>
         prev.includes(page)
@@ -63,9 +63,11 @@ export function SourcePages({
     setAnchor(null);
   };
 
+  const addedCount = addedPages?.size ?? 0;
+
   return (
-    <section className="overflow-hidden rounded-lg border border-slate-800 bg-slate-900/40">
-      <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 bg-slate-900/80 px-3 py-2.5">
+    <section className="panel-flat overflow-hidden">
+      <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 bg-slate-900/60 px-3 py-2.5">
         <button
           onClick={() => setOpen((value) => !value)}
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
@@ -82,65 +84,62 @@ export function SourcePages({
             <p className="truncate text-sm font-semibold text-slate-100" title={source.path}>
               {source.name}
             </p>
-            <p className="text-xs text-slate-400">
-              {source.numPages} {source.numPages === 1 ? "página" : "páginas"} · clic en la primera
-              y clic en la última para seleccionar el rango
+            <p className="text-xs text-slate-500">
+              {source.numPages} {source.numPages === 1 ? "página" : "páginas"}
             </p>
           </div>
         </button>
 
-        <button
-          onClick={onAddAll}
-          className="flex shrink-0 items-center gap-1.5 rounded-md border border-sky-600 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-600 hover:text-white"
-        >
+        <Readout
+          value={`${addedCount}/${source.numPages}`}
+          label="en salida"
+          className={addedCount > 0 ? "text-emerald-300" : undefined}
+        />
+
+        <Key variant="ghost" size="sm" onClick={onAddAll} title="Añadir todas las páginas de este archivo">
           <CheckSquare className="h-3.5 w-3.5" /> Añadir todo
-        </button>
+        </Key>
 
         {onRemove && (
-          <button
-            onClick={onRemove}
-            className="shrink-0 rounded-md border border-slate-700 p-1.5 text-slate-400 transition hover:border-rose-500 hover:text-rose-400"
-            title="Quitar archivo"
-          >
+          <Key variant="ghost" size="sm" onClick={onRemove} title="Quitar archivo">
             <X className="h-3.5 w-3.5" />
-          </button>
+          </Key>
         )}
       </div>
 
+      {open && source.numPages > 1 && selected.length === 0 && (
+        <div className="flex items-center gap-2 border-b border-slate-800/70 bg-slate-950/40 px-3 py-2">
+          <Lamp tone="blue" size="sm" />
+          <p className="text-[11px] text-slate-400">
+            <span className="plate mr-1 text-slate-500">Paso 1</span> clic en la página de inicio.{" "}
+            <span className="plate mr-1 text-slate-500">Paso 2</span> clic en la de fin: las del
+            medio se seleccionan solas. Usa Ctrl+clic para páginas sueltas.
+          </p>
+        </div>
+      )}
+
       {selected.length > 0 && (
-        <div className="flex items-center gap-2 border-b border-slate-800 bg-sky-500/10 px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 bg-sky-900/30 px-3 py-2 text-xs">
           <MousePointerClick className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-          <span className="min-w-0 flex-1 truncate text-sky-200">
-            {selected.length} {selected.length === 1 ? "página" : "páginas"} seleccionada(s):{" "}
+          <span className="min-w-0 flex-1 truncate text-sky-100">
+            {selected.length} {selected.length === 1 ? "página seleccionada" : "páginas seleccionadas"}:{" "}
             <span className="font-semibold text-white">
               {selected.length > 12
                 ? `${selected[0]}–${selected[selected.length - 1]}`
                 : selected.join(", ")}
             </span>
           </span>
-          <button
-            onClick={addSelected}
-            className="shrink-0 rounded-md bg-sky-600 px-3 py-1 text-xs font-semibold text-white transition hover:bg-sky-500"
-          >
+          <Key size="sm" onClick={addSelected}>
             Añadir seleccionadas
-          </button>
-          <button
-            onClick={clearSelection}
-            className="shrink-0 rounded-md border border-slate-600 px-2 py-1 text-xs text-slate-300 transition hover:border-rose-500 hover:text-rose-400"
-          >
+          </Key>
+          <Key variant="ghost" size="sm" onClick={clearSelection}>
             Limpiar
-          </button>
+          </Key>
         </div>
       )}
 
       {open && (
-        <div className="flex flex-wrap gap-3 p-3 fadein">
-          {selected.length === 0 && source.numPages > 1 && (
-            <p className="w-full text-[11px] text-slate-500">
-              Clic en la página de inicio y clic en la de fin: las del medio se seleccionan solas.
-              Usa Ctrl+clic para páginas sueltas.
-            </p>
-          )}
+        <div className="fadein flex flex-wrap gap-3 p-3">
           {pages.map((page) => (
             <PageThumb
               key={page}

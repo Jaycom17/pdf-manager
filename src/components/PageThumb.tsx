@@ -55,13 +55,13 @@ export function PageThumb({
       onClick={onClick}
       title={title}
       className={[
-        "group relative shrink-0 overflow-hidden rounded-lg border bg-white shadow-md transition",
-        clickable ? "cursor-pointer hover:border-sky-400" : "",
+        "group relative shrink-0 overflow-hidden rounded-[10px] border bg-white transition",
+        clickable ? "cursor-pointer" : "",
         selected
-          ? "border-sky-400 ring-2 ring-sky-400/70"
+          ? "border-sky-400 shadow-[0_0_0_2px_rgba(245,166,35,0.7)]"
           : added
-            ? "border-emerald-500/60"
-            : "border-slate-700/70",
+            ? "border-emerald-600/70"
+            : "border-slate-600/70 hover:border-sky-500",
       ].join(" ")}
       style={{ width }}
     >
@@ -74,13 +74,13 @@ export function PageThumb({
         )}
       </div>
 
-      <span className="absolute bottom-1 left-1 rounded bg-slate-900/80 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-        {page}
+      <span className="absolute bottom-1 left-1 flex items-center gap-1 rounded bg-slate-950/85 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-sky-300">
+        p. {page}
       </span>
 
       {added && (
         <span
-          className="absolute bottom-1 right-1 flex items-center gap-0.5 rounded bg-emerald-600/90 px-1.5 py-0.5 text-[10px] font-semibold text-white"
+          className="absolute bottom-1 right-1 flex items-center gap-1 rounded bg-emerald-700/95 px-1.5 py-0.5 text-[10px] font-semibold text-white"
           title="Ya está en el orden de salida"
         >
           <Check className="h-3 w-3" /> añadida
@@ -88,17 +88,17 @@ export function PageThumb({
       )}
 
       {order !== undefined && (
-        <span className="absolute right-1 top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-sky-500 px-1 text-[10px] font-bold text-white shadow">
+        <span className="absolute right-1 top-1 flex h-5 min-w-5 items-center justify-center rounded bg-sky-400 px-1 text-[10px] font-bold tabular-nums text-sky-950 shadow">
           {order}
         </span>
       )}
 
       {clickable && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-sky-500/0 opacity-0 transition group-hover:bg-sky-500/10 group-hover:opacity-100">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-sky-400/0 opacity-0 transition group-hover:bg-sky-400/15 group-hover:opacity-100">
           <span
             className={[
-              "rounded-full px-3 py-1 text-xs font-semibold text-white shadow",
-              added ? "bg-emerald-600" : "bg-sky-500",
+              "rounded-md px-3 py-1 text-xs font-semibold shadow",
+              added ? "bg-emerald-600 text-white" : "bg-sky-400 text-sky-950",
             ].join(" ")}
           >
             {added ? "Ya añadida" : "+ Añadir"}
@@ -112,7 +112,7 @@ export function PageThumb({
             event.stopPropagation();
             onRemove();
           }}
-          className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-xs font-bold text-white opacity-80 transition hover:opacity-100"
+          className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded bg-rose-600 text-xs font-bold text-white opacity-80 transition hover:opacity-100"
           title="Quitar"
         >
           ×

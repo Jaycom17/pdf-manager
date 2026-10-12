@@ -114,6 +114,33 @@ export async function ocrPageWords(
   }
 }
 
+export function wordsToText(words: OcrWord[]): string {
+  if (words.length === 0) return "";
+  const lines: { y: number; words: OcrWord[] }[] = [];
+  for (const word of words) {
+    const line = lines.find((candidate) => Math.abs(candidate.y - word.y) < 0.012);
+    if (line) line.words.push(word);
+    else lines.push({ y: word.y, words: [word] });
+  }
+  return lines
+    .sort((a, b) => a.y - b.y)
+    .map((line) =>
+      line.words
+        .sort((a, b) => a.x - b.x)
+        .map((word) => word.text)
+        .join(" "),
+    )
+    .join("\n");
+}
+
+export async function ocrPageText(
+  doc: PDFDocumentProxy,
+  pageNumber: number,
+): Promise<{ text: string; source: OcrSource | null }> {
+  const { words, source } = await ocrPageWords(doc, pageNumber);
+  return { text: wordsToText(words), source };
+}
+
 export async function addOcrTextLayer(
   input: string,
   output: string,

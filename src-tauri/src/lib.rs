@@ -1,3 +1,4 @@
+mod adres;
 mod api;
 mod clipboard;
 mod commands;
@@ -39,6 +40,9 @@ pub fn run() {
             commands::convert_files,
             excel::list_sheets,
             excel::read_sheet,
+            adres::adres_list_sheets,
+            adres::adres_read_sheet,
+            adres::adres_export_pdfs,
             excel::merge_files,
             nuevaeps::write_xlsx,
             dinamica::write_typed_xlsx,

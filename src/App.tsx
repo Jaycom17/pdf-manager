@@ -10,6 +10,7 @@ import { ConvertView } from "./views/ConvertView";
 import { ExcelMergeView } from "./views/ExcelMergeView";
 import { ExcelFilterView } from "./views/ExcelFilterView";
 import { NuevaEpsView } from "./views/NuevaEpsView";
+import { AdresView } from "./views/AdresView";
 import { OcrPdfView } from "./views/OcrPdfView";
 import { ExtractDataView } from "./views/ExtractDataView";
 import { ExtraerIngresoView } from "./views/ExtraerIngresoView";
@@ -100,6 +101,7 @@ export default function App() {
             {active === "xlsx-merge" && <ExcelMergeView />}
             {active === "xlsx-filter" && <ExcelFilterView />}
             {active === "nueva-eps" && <NuevaEpsView />}
+            {active === "adres" && <AdresView />}
             {active === "extraer-ingreso" && <ExtraerIngresoView />}
             {active === "descargar-soportes" && <DescargarSoportesView />}
             {active === "renombrar-objeciones" && <RenombrarObjecionesView />}

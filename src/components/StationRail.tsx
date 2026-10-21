@@ -8,6 +8,7 @@ import {
   Download,
   FileInput,
   FileOutput,
+  FileDown,
   FilePenLine,
   FileCheck2,
   FileSearch,
@@ -35,6 +36,7 @@ export type ModuleId =
   | "xlsx-merge"
   | "xlsx-filter"
   | "nueva-eps"
+  | "adres"
   | "extraer-ingreso"
   | "descargar-soportes"
   | "renombrar-objeciones"
@@ -122,6 +124,12 @@ const SECTIONS: Bay[] = [
         label: "Nueva EPS",
         description: "Genera respuestas, plantilla de cargue y avisos",
         icon: FileSearch,
+      },
+      {
+        id: "adres",
+        label: "ADRES",
+        description: "Filtra las filas de cada factura y exporta un PDF por factura",
+        icon: FileDown,
       },
       {
         id: "renombrar-objeciones",

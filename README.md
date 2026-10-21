@@ -23,7 +23,7 @@ Aplicación de escritorio (Tauri 2 + React + Rust) para trabajar con PDFs y arch
 - **Filtros + Portapapeles**: carga una hoja, elige una columna para generar botones de valores únicos y otra columna a copiar. Al hacer clic en un valor se filtra la tabla y se copia el valor asociado. Con el **copiado automático** activado, copiar en otra aplicación un valor de la columna de filtros lo reemplaza en el portapapeles por el valor configurado.
 - Vista previa de la tabla, conteo de valores, límite de botones y estado del copiado.
 
-La navegación es un menú lateral con las secciones: **PDF**, **Excel**, **Nueva EPS** y **Facturación**.
+La navegación es un menú lateral con las secciones: **PDF**, **Excel**, **Devoluciones**, **Dinámica Gerencial**, **Facturación** y **Herramientas**.
 
 ### Nueva EPS
 
@@ -32,6 +32,16 @@ La navegación es un menú lateral con las secciones: **PDF**, **Excel**, **Nuev
 - **Genera siempre que puede**: si la API del contrato no responde, si no se encuentra o no se puede leer un PDF, o si no se extrae ninguna autorización (POS), la fila se genera igualmente con los demás datos y el problema queda registrado como aviso (no vacía el Excel).
 - Las **plantillas por código** (`{date}` y `{autorizaciones}` disponibles cuando el código extrae soportes) se guardan automáticamente y se conservan al cerrar el programa.
 - **Códigos de respuesta por listas**: además del código por defecto (normalmente `999`), se pueden definir listas de facturas asociadas a un código de respuesta distinto; las facturas que no estén en ninguna lista usan el código por defecto.
+
+### ADRES
+
+- **Exportar PDFs por factura**: carga un Excel como el paquete de epicrisis, pega el listado de facturas y la app filtra la columna **Número Factura** para cada una. Genera un PDF por factura con la vista filtrada, conservando el encabezado, las combinaciones de celdas y el formato original del Excel (usa LibreOffice u Office; si no están, cae al motor interno).
+- Conserva el bloque de resumen (totales y cuadro de cálculo) y recalcula sus `SUBTOTAL` para las filas de cada factura. También elimina el área de impresión original para que no salgan páginas vacías repitiendo solo el encabezado.
+- Ajusta la escala y los saltos de página para que ninguna fila ni combinación de celdas quede partida entre dos páginas.
+- El nombre del archivo se define con un patrón como `epicrisis-{factura}-81900` y la factura puede ir tal como está en el Excel, solo con dígitos o como `SJP` + 10 dígitos.
+- **Adjuntos opcionales**: puedes elegir una carpeta de **notas crédito** y otra de **otros soportes**. A cada PDF se le anexan en este orden: exportado → nota crédito → otros soportes. Solo se usa el nombre de los archivos para relacionarlos con la factura.
+- Los soportes como `sjp123456`, `sjp123456-1`, `sjp123456-2`… se ordenan numéricamente, aunque tengan ceros (`sjp0000123456-1`).
+- Las facturas sin filas se omiten y quedan reportadas al final.
 
 ### Facturación
 

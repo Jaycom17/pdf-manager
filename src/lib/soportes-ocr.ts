@@ -18,17 +18,57 @@ export type AnalyzeProgress = {
   total: number;
 };
 
-/** Texto embebido de una página (sin OCR), normalizado a una sola línea. */
+type EmbeddedItem = {
+  str: string;
+  x: number;
+  y: number;
+  height: number;
+};
+
+/**
+ * Texto embebido de una página (sin OCR). Agrupa los fragmentos por línea
+ * usando su posición vertical para conservar títulos y orden de lectura.
+ */
 async function embeddedText(
   doc: Awaited<ReturnType<typeof openPdf>>["doc"],
   pageNumber: number,
 ): Promise<string> {
   const page = await doc.getPage(pageNumber);
   const content = await page.getTextContent();
-  return content.items
-    .map((item) => ("str" in item ? item.str : ""))
-    .join(" ")
-    .replace(/\s+/g, " ")
+  const items: EmbeddedItem[] = [];
+  for (const item of content.items) {
+    if (!("str" in item)) continue;
+    const str = item.str;
+    if (!str.trim()) continue;
+    items.push({
+      str,
+      x: item.transform[4],
+      y: item.transform[5],
+      height: item.height || 0,
+    });
+  }
+  if (items.length === 0) return "";
+
+  const lines: { y: number; items: EmbeddedItem[] }[] = [];
+  for (const item of items) {
+    const tolerance = Math.max(2, item.height * 0.35);
+    const line = lines.find((candidate) => Math.abs(candidate.y - item.y) <= tolerance);
+    if (line) line.items.push(item);
+    else lines.push({ y: item.y, items: [item] });
+  }
+
+  return lines
+    .sort((a, b) => b.y - a.y)
+    .map((line) =>
+      line.items
+        .sort((a, b) => a.x - b.x)
+        .map((item) => item.str)
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim(),
+    )
+    .filter(Boolean)
+    .join("\n")
     .trim();
 }
 
@@ -52,7 +92,7 @@ export async function analyzeSoporteFile(
       if (text.length < EMBEDDED_TEXT_THRESHOLD) {
         const ocr = await ocrPageText(opened.doc, number);
         if (ocr.text.trim()) {
-          text = [text, ocr.text].join(" ").replace(/\s+/g, " ").trim();
+          text = [text.trim(), ocr.text.trim()].filter(Boolean).join("\n");
           source = ocr.source;
         }
       }
@@ -62,6 +102,7 @@ export async function analyzeSoporteFile(
         page: number,
         kind: classifySoportePage(text),
         text,
+        head: text.slice(0, 900),
         source,
       });
 

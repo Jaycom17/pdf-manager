@@ -42,6 +42,7 @@ type PdfItem = {
 };
 
 const SOURCE_LABEL: Record<OcrSource, string> = {
+  "pp-ocrv6": "PP-OCRv6",
   "windows-ocr": "OCR Windows",
   tesseract: "OCR Tesseract",
 };

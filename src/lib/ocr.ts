@@ -16,9 +16,9 @@ export type PageOcr = {
   words: OcrWord[];
 };
 
-export type OcrSource = "windows-ocr" | "tesseract";
+export type OcrSource = "pp-ocrv6" | "windows-ocr" | "tesseract";
 
-export const OCR_RENDER_WIDTH = 2200;
+export const OCR_RENDER_WIDTH = 1600;
 
 let tesseractWorker: Promise<Tesseract.Worker> | null = null;
 
@@ -48,9 +48,7 @@ async function canvasPngBytes(canvas: HTMLCanvasElement): Promise<number[]> {
   return Array.from(new Uint8Array(await blob.arrayBuffer()));
 }
 
-async function ocrWindowsWords(canvas: HTMLCanvasElement): Promise<OcrWord[]> {
-  const bytes = await canvasPngBytes(canvas);
-  const raw = await invoke<OcrWord[]>("ocr_image_words", { bytes });
+function normalizeWords(raw: OcrWord[], canvas: HTMLCanvasElement): OcrWord[] {
   const width = canvas.width;
   const height = canvas.height;
   return raw
@@ -62,6 +60,18 @@ async function ocrWindowsWords(canvas: HTMLCanvasElement): Promise<OcrWord[]> {
       w: word.w / width,
       h: word.h / height,
     }));
+}
+
+async function ocrPpOcrWords(canvas: HTMLCanvasElement): Promise<OcrWord[]> {
+  const bytes = await canvasPngBytes(canvas);
+  const raw = await invoke<OcrWord[]>("ocr_image_words_ppocr", { bytes });
+  return normalizeWords(raw, canvas);
+}
+
+async function ocrWindowsWords(canvas: HTMLCanvasElement): Promise<OcrWord[]> {
+  const bytes = await canvasPngBytes(canvas);
+  const raw = await invoke<OcrWord[]>("ocr_image_words", { bytes });
+  return normalizeWords(raw, canvas);
 }
 
 async function ocrTesseractWords(canvas: HTMLCanvasElement): Promise<OcrWord[]> {
@@ -99,7 +109,16 @@ export async function ocrPageWords(
   pageNumber: number,
 ): Promise<{ words: OcrWord[]; source: OcrSource | null }> {
   const canvas = document.createElement("canvas");
-  await renderPageToCanvas(doc, pageNumber, canvas, OCR_RENDER_WIDTH);
+  // Para OCR se usa un ancho de píxeles fijo (sin escalar por DPI): el motor
+  // reescala internamente y así el resultado es igual en cualquier pantalla.
+  await renderPageToCanvas(doc, pageNumber, canvas, OCR_RENDER_WIDTH, undefined, 1);
+  // PP-OCRv6 es el motor principal (local, incluido en la app).
+  try {
+    const words = await ocrPpOcrWords(canvas);
+    if (words.length > 0) return { words, source: "pp-ocrv6" };
+  } catch {
+    // Si PP-OCRv6 no está disponible, se usa el OCR nativo de Windows.
+  }
   try {
     const words = await ocrWindowsWords(canvas);
     if (words.length > 0) return { words, source: "windows-ocr" };

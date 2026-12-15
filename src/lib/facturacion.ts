@@ -54,16 +54,26 @@ export function saveApiConfig(config: ApiConfig): void {
 export type FacturaInfo = {
   income?: number | string | null;
   numFac?: string | null;
+  facEle?: string | null;
+  /** Ruta relativa de la factura electrónica, p. ej. `202609\\FACTURAS_SALUD\\SJP789457\\RIPS`. */
+  pathElec?: string | null;
   patient?: string | null;
   eps?: string | null;
   epsCode?: string | null;
   totFac?: number | string | null;
   contrato?: string | null;
-  infoXML?: { contrato?: string | null } | null;
+  hc?: number | string | null;
+  dateFac?: string | null;
+  incomeDate?: string | null;
+  /** Número de radicado de la factura (se usa para armar CROOBSERV). */
+  radNum?: number | string | null;
+  infoXML?: { contrato?: string | null; pathElec?: string | null } | null;
 };
 
 export type FacturaResponse = {
   data?: FacturaInfo | null;
+  /** Algunas versiones de la API devuelven la ruta en la raíz. */
+  pathElec?: string | null;
 };
 
 export function fetchFactura(
@@ -79,7 +89,11 @@ export function fetchFactura(
 
 /** Respuesta de `/factura-get-pde`: lista de PDFs adjuntos con su `path`. */
 export type PdeResponse = {
-  data?: Array<{ path?: string | null } | null> | null;
+  data?:
+    | Array<string | { path?: string | null } | null>
+    | string
+    | { path?: string | null }
+    | null;
 };
 
 export function fetchPde(
@@ -98,9 +112,12 @@ export function fetchPde(
 /** Rutas (urlPath) de los PDFs adjuntos devueltos por `/factura-get-pde`. */
 export function pdePaths(response: PdeResponse): string[] {
   const data = response?.data;
-  if (!Array.isArray(data)) return [];
-  return data
-    .map((item) => (item?.path ?? "").trim())
+  if (!data) return [];
+  const rows = Array.isArray(data) ? data : [data];
+  return rows
+    .map((item) =>
+      typeof item === "string" ? item.trim() : (item?.path ?? "").trim(),
+    )
     .filter((path) => path.length > 0);
 }
 
@@ -118,6 +135,97 @@ export function downloadPdf(
     pdfType,
     outputPath,
   });
+}
+
+/** Respuesta cruda de la API de radicación (ID-RIPS). */
+export type IdRipsResponse = {
+  status: number;
+  body?: unknown;
+  error?: string | null;
+};
+
+/** Consulta el ID-RIPS de una factura. */
+export function fetchIdRips(
+  config: ApiConfig,
+  factura: string,
+): Promise<IdRipsResponse> {
+  return invoke<IdRipsResponse>("fetch_id_rips", {
+    baseUrl: config.baseUrl,
+    token: config.token,
+    factura,
+  });
+}
+
+/**
+ * Carpetas compartidas. La factura electrónica vive en Vulcano y los soportes
+ * en Venus; son raíces distintas y no deben mezclarse.
+ */
+export const DEFAULT_INVOICE_SHARE_ROOT = "\\\\vulcano\\facturaelectronica";
+export const DEFAULT_SUPPORT_SHARE_ROOT = "\\\\venus\\ANEXOS";
+const INVOICE_SHARE_KEY = "facturacion.factura-share-root.v1";
+const SUPPORT_SHARE_KEY = "facturacion.share-root.v1";
+
+function normalizedRoot(value: string): string {
+  return value.trim().replace(/[\\/]+$/, "").toLowerCase();
+}
+
+export function loadInvoiceShareRoot(): string {
+  try {
+    const stored = localStorage.getItem(INVOICE_SHARE_KEY);
+    if (stored !== null) {
+      const root = stored.trim();
+      // Migración: la versión anterior pudo guardar aquí la ruta de Venus.
+      if (
+        !root ||
+        normalizedRoot(root) === normalizedRoot(DEFAULT_SUPPORT_SHARE_ROOT)
+      ) {
+        localStorage.setItem(INVOICE_SHARE_KEY, DEFAULT_INVOICE_SHARE_ROOT);
+        return DEFAULT_INVOICE_SHARE_ROOT;
+      }
+      return stored;
+    }
+  } catch {
+    // Sin persistencia disponible.
+  }
+  return DEFAULT_INVOICE_SHARE_ROOT;
+}
+
+export function saveInvoiceShareRoot(value: string): void {
+  try {
+    localStorage.setItem(INVOICE_SHARE_KEY, value);
+  } catch {
+    // Sin persistencia disponible; no es crítico.
+  }
+}
+
+export function loadSupportShareRoot(): string {
+  try {
+    const stored = localStorage.getItem(SUPPORT_SHARE_KEY);
+    if (stored !== null) {
+      const root = stored.trim();
+      // Migración: la versión anterior pudo guardar aquí la ruta de Vulcano
+      // por error. Los soportes siempre son de Venus.
+      if (
+        !root ||
+        normalizedRoot(root) === normalizedRoot(DEFAULT_INVOICE_SHARE_ROOT)
+      ) {
+        localStorage.setItem(SUPPORT_SHARE_KEY, DEFAULT_SUPPORT_SHARE_ROOT);
+        return DEFAULT_SUPPORT_SHARE_ROOT;
+      }
+      return stored;
+    }
+  } catch {
+    // Sin persistencia disponible.
+  }
+  return DEFAULT_SUPPORT_SHARE_ROOT;
+}
+
+export function saveSupportShareRoot(value: string): void {
+  try {
+    localStorage.setItem(SUPPORT_SHARE_KEY, value);
+  } catch {
+    // Sin persistencia disponible; no es crítico.
+  }
 }
 
 /**
@@ -161,4 +269,11 @@ export function epsCodeDe(response: FacturaResponse): string {
   const value = response.data?.epsCode;
   if (value === null || value === undefined) return "";
   return String(value);
+}
+
+/** Ruta relativa de la factura electrónica devuelta por la API. */
+export function pathElecDe(info: FacturaInfo | null | undefined): string {
+  const direct = (info?.pathElec ?? "").toString().trim();
+  if (direct) return direct;
+  return (info?.infoXML?.pathElec ?? "").toString().trim();
 }

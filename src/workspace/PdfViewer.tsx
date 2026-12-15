@@ -7,6 +7,8 @@ import { Key, Lamp } from "../components/panel";
 type PdfViewerProps = {
   path: string;
   active: boolean;
+  /** Página inicial (1-based). Se usa al previsualizar un documento separado. */
+  initialPage?: number;
 };
 
 type Dim = { w: number; h: number };
@@ -150,7 +152,7 @@ function PdfPage({
   );
 }
 
-export function PdfViewer({ path, active }: PdfViewerProps) {
+export function PdfViewer({ path, active, initialPage }: PdfViewerProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const docRef = useRef<PDFDocumentProxy | null>(null);
   const closeRef = useRef<(() => Promise<void>) | null>(null);
@@ -234,12 +236,26 @@ export function PdfViewer({ path, active }: PdfViewerProps) {
   const goToPage = useCallback(
     (number: number) => {
       const target = Math.max(1, Math.min(number, pages || 1));
+      const container = scrollRef.current;
       const el = pageEls.current.get(target);
-      if (el) el.scrollIntoView({ block: "start" });
+      if (container && el) {
+        const top =
+          container.scrollTop +
+          el.getBoundingClientRect().top -
+          container.getBoundingClientRect().top;
+        // Scroll solo dentro del visor: nunca mueve la página completa.
+        container.scrollTo({ top: Math.max(0, top - 8), behavior: "smooth" });
+      }
       setCurrent(target);
     },
     [pages],
   );
+
+  useEffect(() => {
+    if (!ready || !initialPage) return;
+    const timer = window.setTimeout(() => goToPage(initialPage), 120);
+    return () => window.clearTimeout(timer);
+  }, [ready, initialPage, pages, path, goToPage]);
 
   const handleScroll = useCallback(() => {
     if (rafRef.current) return;

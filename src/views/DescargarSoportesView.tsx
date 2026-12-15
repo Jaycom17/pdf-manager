@@ -4,6 +4,8 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  CheckSquare,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Columns2,
@@ -13,6 +15,7 @@ import {
   FileText,
   FolderOpen,
   Images,
+  Link2,
   Loader2,
   Merge,
   Pencil,
@@ -21,12 +24,15 @@ import {
   RotateCw,
   ScanText,
   ShieldCheck,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ApiConfig } from "../components/ApiConfig";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { StatusPill } from "../components/data/StatusPill";
 import { PdfPageEditor } from "../components/PdfPageEditor";
 import { Key, Lamp, Meter, Plate, Readout } from "../components/panel";
 import { EXCEL_FILTERS, listSheets, readSheet, writeClipboard, type SheetSummary } from "../lib/excel";
@@ -58,12 +64,21 @@ import {
   archivoOrganizado,
   esArchivoOrganizado,
   extractFacturas,
-  planOrganizedPages,
   type GlosaExtract,
   type GlosaFactura,
   type SoportePageInfo,
 } from "../lib/soportes";
 import { analyzeSoporteFile } from "../lib/soportes-ocr";
+import {
+  loadActiveSoporteTemplateId,
+  loadSoporteTemplates,
+  planSoportePages,
+  saveActiveSoporteTemplateId,
+  saveSoporteTemplates,
+  type SoporteSectionPlan,
+  type SoporteTemplate,
+} from "../lib/soporte-templates";
+import { SoporteTemplatePanel } from "../components/SoporteTemplatePanel";
 
 type LampTone = "green" | "amber" | "red" | "blue" | "idle";
 
@@ -85,14 +100,21 @@ type Resolution = "merge-all" | "keep-one" | "merge-subset";
 type DownloadStatus = "pending" | "downloading" | "ok" | "error";
 type Filter = "all" | "ok" | "multi" | "error";
 
-/** Resultado de organizar un soporte con OCR: autorizaciones y luego el estado. */
+/** Resultado de organizar un soporte con la plantilla OCR activa. */
 type OrganizedSoporte = {
   /** PDF ya organizado (en la subcarpeta «organizados»). */
   path: string;
-  /** Todas las páginas analizadas, ya clasificadas. */
+  /** Todas las páginas analizadas. */
   pages: SoportePageInfo[];
   /** Páginas que quedaron en el PDF organizado. */
   kept: SoportePageInfo[];
+  /** Detalle por sección de la plantilla. */
+  sections: SoporteSectionPlan[];
+  /** Avisos de la organización (secciones obligatorias, páginas dudosas...). */
+  warnings: string[];
+  /** Plantilla con la que se generó (vacío si se cargó del disco). */
+  templateId: string;
+  templateName: string;
 };
 
 type FacturaState = {
@@ -109,6 +131,64 @@ type FacturaState = {
 };
 
 type PdfDim = { w: number; h: number };
+
+const SECTION_TONES = [
+  "text-sky-300",
+  "text-violet-300",
+  "text-emerald-300",
+  "text-amber-300",
+  "text-rose-300",
+  "text-cyan-300",
+];
+
+/** Resumen compacto de las secciones que quedaron en el PDF organizado. */
+function OrganizedSummary({ organized }: { organized: OrganizedSoporte }) {
+  if (organized.pages.length === 0) {
+    return <span className="text-[11px] text-slate-500">(cargada del disco)</span>;
+  }
+  const visible = organized.sections.filter(
+    (section) =>
+      section.matched > 0 || section.kept.length > 0 || (section.missing && section.required),
+  );
+  return (
+    <>
+      {visible.map((section, index) => (
+        <span
+          key={section.id}
+          className={[
+            "flex max-w-[260px] min-w-0 items-center gap-1",
+            section.missing && section.required
+              ? "text-amber-300"
+              : SECTION_TONES[index % SECTION_TONES.length],
+          ].join(" ")}
+          title={
+            section.missing && section.required
+              ? "Sección obligatoria no encontrada"
+              : section.name
+          }
+        >
+          <FileText className="h-3 w-3 shrink-0" />
+          <span className="truncate">
+            {section.name}: {section.kept.length}
+          </span>
+        </span>
+      ))}
+      <span className="text-slate-400">
+        · {organized.pages.length - organized.kept.length} descartada(s)
+      </span>
+    </>
+  );
+}
+
+function OrganizedWarnings({ organized }: { organized: OrganizedSoporte }) {
+  if (organized.warnings.length === 0) return null;
+  return (
+    <div className="flex items-start gap-1.5 rounded-md border border-amber-800/40 bg-amber-950/20 px-2 py-1.5 text-[10px] leading-relaxed text-amber-300">
+      <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+      <span>{organized.warnings.join(" ")}</span>
+    </div>
+  );
+}
 
 function MiniPdfPage({
   doc,
@@ -208,11 +288,18 @@ function MiniPdf({
   version = 0,
   maxWidth = MAX_PREVIEW_WIDTH,
   maxHeight = "58vh",
+  scrollable = true,
 }: {
   path: string;
   version?: number;
   maxWidth?: number;
   maxHeight?: string;
+  /**
+   * En la galería el scroll lo maneja la columna padre. Así no se anidan
+   * contenedores que puedan atrapar la rueda del mouse cuando el PDF cabe
+   * completo y el contenedor interno no tiene nada que desplazar.
+   */
+  scrollable?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<(() => Promise<void>) | null>(null);
@@ -270,8 +357,11 @@ function MiniPdf({
   return (
     <div
       ref={scrollRef}
-      style={{ maxHeight }}
-      className="w-full overflow-auto rounded-lg border border-slate-800 bg-slate-950/80 p-3"
+      style={{ maxHeight: scrollable ? maxHeight : "none" }}
+      className={[
+        "w-full rounded-lg border border-slate-800 bg-slate-950/80 p-3",
+        scrollable ? "overflow-auto" : "",
+      ].join(" ")}
     >
       {error ? (
         <p className="px-4 py-8 text-center text-xs text-rose-300">
@@ -368,12 +458,6 @@ function ReviewGallery({
   if (!state) return null;
   const organized = state.organized;
   const files = state.files;
-  const autorizaciones = organized
-    ? organized.kept.filter((page) => page.kind === "autorizacion").length
-    : 0;
-  const estados = organized
-    ? organized.kept.filter((page) => page.kind === "estado").length
-    : 0;
 
   return (
     <div
@@ -503,7 +587,7 @@ function ReviewGallery({
                 </Key>
               </div>
             </div>
-            <div ref={leftScrollRef} className="min-h-0 flex-1 overflow-auto p-3">
+            <div ref={leftScrollRef} className="min-h-0 flex-1 overflow-auto overscroll-contain p-3">
               <div className="flex flex-col items-center gap-4">
                 {files.map((file) => (
                   <MiniPdf
@@ -511,7 +595,7 @@ function ReviewGallery({
                     path={file}
                     version={version}
                     maxWidth={1600}
-                    maxHeight="none"
+                    scrollable={false}
                   />
                 ))}
               </div>
@@ -525,15 +609,9 @@ function ReviewGallery({
               <span className="plate text-emerald-100">Organizado</span>
               {organized && (
                 <>
-                  {organized.pages.length > 0 ? (
-                    <span className="text-[11px] text-slate-400">
-                      <span className="text-sky-300">{autorizaciones} autorización(es)</span> ·{" "}
-                      <span className="text-violet-300">{estados} estado</span> ·{" "}
-                      {organized.pages.length - organized.kept.length} descartada(s)
-                    </span>
-                  ) : (
-                    <span className="text-[11px] text-slate-500">(cargada del disco)</span>
-                  )}
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-400">
+                    <OrganizedSummary organized={organized} />
+                  </span>
                   <div className="ml-auto flex items-center gap-1">
                     <Key
                       variant="ghost"
@@ -555,14 +633,19 @@ function ReviewGallery({
                 </>
               )}
             </div>
-            <div ref={rightScrollRef} className="min-h-0 flex-1 overflow-auto p-3">
+            {organized && organized.warnings.length > 0 && (
+              <div className="shrink-0 border-b border-amber-900/40 bg-amber-950/20 px-4 py-1.5">
+                <OrganizedWarnings organized={organized} />
+              </div>
+            )}
+            <div ref={rightScrollRef} className="min-h-0 flex-1 overflow-auto overscroll-contain p-3">
               {organized ? (
                 <div className="flex flex-col items-center">
                   <MiniPdf
                     path={organized.path}
                     version={version}
                     maxWidth={1600}
-                    maxHeight="none"
+                    scrollable={false}
                   />
                 </div>
               ) : (
@@ -583,7 +666,7 @@ function ReviewGallery({
           {organized ? (
             <>
               <Key
-                variant="primary"
+                variant="danger"
                 onClick={() => onDecide(index as number, "organized")}
                 disabled={busy}
               >
@@ -612,9 +695,49 @@ function ReviewGallery({
   );
 }
 
+/** Marca una factura fallida para copiar su número o reintentarla aparte. */
+function PickFailureButton({
+  picked,
+  onToggle,
+}: {
+  picked: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      className={[
+        "flex h-5 w-5 shrink-0 items-center justify-center rounded border transition",
+        picked
+          ? "border-rose-400 bg-rose-500/20 text-rose-200"
+          : "border-slate-600 text-slate-500 hover:border-slate-400 hover:text-slate-300",
+      ].join(" ")}
+      title={
+        picked
+          ? "Quitar de las fallidas seleccionadas"
+          : "Marcar esta fallida para copiar el número o reintentarla"
+      }
+      aria-pressed={picked}
+      aria-label={
+        picked
+          ? "Quitar de las fallidas seleccionadas"
+          : "Marcar esta factura fallida"
+      }
+    >
+      {picked ? (
+        <CheckSquare className="h-3.5 w-3.5" />
+      ) : (
+        <Square className="h-3.5 w-3.5" />
+      )}
+    </button>
+  );
+}
+
 function FacturaCard({
   state,
   index,
+  picked,
   applying,
   retrying,
   choosing,
@@ -622,6 +745,7 @@ function FacturaCard({
   organizingIndex,
   busy,
   version,
+  onPick,
   onResolution,
   onToggle,
   onApply,
@@ -632,6 +756,7 @@ function FacturaCard({
 }: {
   state: FacturaState;
   index: number;
+  picked: boolean;
   applying: number | null;
   retrying: number | null;
   choosing: number | null;
@@ -639,6 +764,7 @@ function FacturaCard({
   organizingIndex: number | null;
   busy: boolean;
   version: number;
+  onPick: (key: string) => void;
   onResolution: (index: number, resolution: Resolution) => void;
   onToggle: (index: number, path: string, single: boolean) => void;
   onApply: (index: number) => void;
@@ -664,6 +790,13 @@ function FacturaCard({
       ].join(" ")}
     >
       <header className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-start gap-2">
+          {state.status === "error" && (
+            <PickFailureButton
+              picked={picked}
+              onToggle={() => onPick(state.factura.key)}
+            />
+          )}
         <div className="min-w-0">
           <div className="truncate font-mono text-sm text-slate-100">{state.factura.numero}</div>
           <div className="mt-1 flex min-w-0 items-center gap-2 text-[11px]">
@@ -706,6 +839,7 @@ function FacturaCard({
               </>
             )}
           </div>
+        </div>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {(files.length > 0 || organized) && (
@@ -833,7 +967,7 @@ function FacturaCard({
                         onChange={() =>
                           onToggle(index, path, state.resolution === "keep-one")
                         }
-                        className="h-4 w-4 accent-sky-500"
+                        className="h-4 w-4 accent-info-500"
                       />
                       <span className="font-mono">{fileName(path)}</span>
                     </label>
@@ -843,7 +977,7 @@ function FacturaCard({
 
               <div className="mt-2.5 flex flex-wrap items-center gap-2">
                 <Key
-                  variant="primary"
+                  variant="danger"
                   size="sm"
                   disabled={applying === index}
                   onClick={() => onApply(index)}
@@ -853,7 +987,7 @@ function FacturaCard({
                   ) : (
                     <Check className="h-3.5 w-3.5" />
                   )}
-                  Aplicar y borrar los sobrantes
+                  Aplicar y borrar
                 </Key>
                 <span className="text-[11px] text-slate-500">
                   Resultado: {state.factura.numero}.pdf
@@ -866,27 +1000,26 @@ function FacturaCard({
             <div className="rounded-lg border border-emerald-800/50 bg-emerald-950/20 p-2.5">
               <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-emerald-200">
                 <ScanText className="h-3.5 w-3.5" />
-                <span>Versión organizada{organized.pages.length === 0 ? " (cargada del disco)" : " con OCR"}:</span>
-                {organized.pages.length > 0 && (
-                  <>
-                    <span className="flex items-center gap-1 text-sky-300">
-                      <FileText className="h-3 w-3" />
-                      {organized.kept.filter((page) => page.kind === "autorizacion").length} autorización(es)
-                    </span>
-                    <span className="flex items-center gap-1 text-violet-300">
-                      <ShieldCheck className="h-3 w-3" />
-                      {organized.kept.filter((page) => page.kind === "estado").length} estado
-                    </span>
-                    <span className="text-slate-400">
-                      · {organized.pages.length - organized.kept.length} descartada(s)
-                    </span>
-                  </>
-                )}
+                <span>
+                  Versión organizada
+                  {organized.pages.length === 0
+                    ? " (cargada del disco)"
+                    : organized.templateName
+                      ? ` con «${organized.templateName}»`
+                      : " con OCR"}
+                  :
+                </span>
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-400">
+                  <OrganizedSummary organized={organized} />
+                </span>
               </div>
-              <MiniPdf path={organized.path} version={version} />
+              <OrganizedWarnings organized={organized} />
+              <div className="mt-2">
+                <MiniPdf path={organized.path} version={version} />
+              </div>
               <div className="mt-2.5 flex flex-wrap items-center gap-2">
                 <Key
-                  variant="primary"
+                  variant="danger"
                   size="sm"
                   disabled={choosing === index}
                   onClick={() => onChoice(index, "organized")}
@@ -941,11 +1074,15 @@ export function DescargarSoportesView() {
   const [applying, setApplying] = useState<number | null>(null);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [expanded, setExpanded] = useState<number | null>(null);
   const [previewFile, setPreviewFile] = useState(0);
   const [filter, setFilter] = useState<Filter>("all");
+  /** Facturas fallidas marcadas para copiar sus números o reintentarlas aparte. */
+  const [pickedErrors, setPickedErrors] = useState<Set<string>>(new Set());
   const [retrying, setRetrying] = useState<number | null>(null);
   const [organizing, setOrganizing] = useState(false);
+  const [organizingTemplate, setOrganizingTemplate] = useState("");
   const [organizingIndex, setOrganizingIndex] = useState<number | null>(null);
   const [ocrProgress, setOcrProgress] = useState({ done: 0, total: 0, file: "" });
   const [choosing, setChoosing] = useState<number | null>(null);
@@ -956,6 +1093,13 @@ export function DescargarSoportesView() {
   const [reviewPos, setReviewPos] = useState(0);
   const [editorPath, setEditorPath] = useState<string | null>(null);
   const [pdfVersion, setPdfVersion] = useState(0);
+  const [setupOpen, setSetupOpen] = useState(true);
+  const [pendingConfirm, setPendingConfirm] = useState<null | {
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  }>(null);
   const [layout, setLayout] = useState<"grid" | "table">(() => {
     try {
       return localStorage.getItem(LAYOUT_KEY) === "table" ? "table" : "grid";
@@ -963,6 +1107,12 @@ export function DescargarSoportesView() {
       return "grid";
     }
   });
+  const [templates, setTemplates] = useState<SoporteTemplate[]>(() => loadSoporteTemplates());
+  const [activeTemplateId, setActiveTemplateId] = useState<string>(() =>
+    loadActiveSoporteTemplateId(),
+  );
+  const activeTemplate =
+    templates.find((template) => template.id === activeTemplateId) ?? templates[0];
 
   useEffect(() => {
     try {
@@ -971,6 +1121,19 @@ export function DescargarSoportesView() {
       // Sin persistencia disponible; no es crítico.
     }
   }, [layout]);
+
+  useEffect(() => {
+    saveSoporteTemplates(templates);
+  }, [templates]);
+
+  useEffect(() => {
+    if (activeTemplate) saveActiveSoporteTemplateId(activeTemplate.id);
+  }, [activeTemplate]);
+
+  // Cuando ya hay facturas, la configuración deja de ocupar el camino principal.
+  useEffect(() => {
+    if (states.length > 0) setSetupOpen(false);
+  }, [states.length]);
 
   useEffect(() => {
     saveApiConfig(config);
@@ -1004,6 +1167,7 @@ export function DescargarSoportesView() {
   async function loadFile(path: string, sheet?: string) {
     setLoading(true);
     setError("");
+    setNotice("");
     setExpanded(null);
     try {
       const list = await listSheets(path);
@@ -1027,6 +1191,7 @@ export function DescargarSoportesView() {
           organized: null,
         })),
       );
+      setPickedErrors(new Set());
       setProgress({ done: 0, total: built.facturas.length });
       setFilePath(path);
       setSheetName(chosen);
@@ -1034,6 +1199,7 @@ export function DescargarSoportesView() {
       setError(String(e));
       setExtract(null);
       setStates([]);
+      setPickedErrors(new Set());
     } finally {
       setLoading(false);
     }
@@ -1057,6 +1223,7 @@ export function DescargarSoportesView() {
   async function loadFolder(dir: string) {
     setLoading(true);
     setError("");
+    setNotice("");
     setExpanded(null);
     try {
       const observed = await listPdfs(dir);
@@ -1114,12 +1281,21 @@ export function DescargarSoportesView() {
             resolution: null,
             selected: [],
             organized: organizedPath
-              ? { path: organizedPath, pages: [], kept: [] }
+              ? {
+                  path: organizedPath,
+                  pages: [],
+                  kept: [],
+                  sections: [],
+                  warnings: [],
+                  templateId: "",
+                  templateName: "",
+                }
               : null,
           };
         });
       setOutputDir(dir);
       setStates(next);
+      setPickedErrors(new Set());
       setExtract(null);
       setFilePath("");
       setSheets([]);
@@ -1172,6 +1348,12 @@ export function DescargarSoportesView() {
         next[current] = { ...next[current], status: "ok", income, files, error: null };
         return next;
       });
+      setPickedErrors((prev) => {
+        if (!prev.has(factura.key)) return prev;
+        const next = new Set(prev);
+        next.delete(factura.key);
+        return next;
+      });
     } catch (e) {
       setStates((prev) => {
         const next = [...prev];
@@ -1194,6 +1376,7 @@ export function DescargarSoportesView() {
     const cfg = config;
     const items = extract.facturas;
     setError("");
+    setNotice("");
     setExpanded(null);
     setFilter("all");
     setBusy(true);
@@ -1209,6 +1392,7 @@ export function DescargarSoportesView() {
         organized: null,
       })),
     );
+    setPickedErrors(new Set());
     setProgress({ done: 0, total: items.length });
 
     let index = 0;
@@ -1233,6 +1417,7 @@ export function DescargarSoportesView() {
     const state = states[index];
     if (!state || !outputDir) return;
     setError("");
+    setNotice("");
     setRetrying(index);
     try {
       if (state.files.length > 0) {
@@ -1255,13 +1440,10 @@ export function DescargarSoportesView() {
     }
   }
 
-  async function retryErrors() {
-    if (!outputDir) return;
-    const targets = states
-      .map((state, index) => ({ state, index }))
-      .filter((entry) => entry.state.status === "error");
-    if (targets.length === 0) return;
+  async function retryMany(targets: Array<{ state: FacturaState; index: number }>) {
+    if (!outputDir || targets.length === 0) return;
     setError("");
+    setNotice("");
     setBusy(true);
     setProgress({ done: 0, total: targets.length });
     let cursor = 0;
@@ -1281,6 +1463,70 @@ export function DescargarSoportesView() {
     );
     setPdfVersion((value) => value + 1);
     setBusy(false);
+  }
+
+  function retryErrors() {
+    return retryMany(
+      states
+        .map((state, index) => ({ state, index }))
+        .filter((entry) => entry.state.status === "error"),
+    );
+  }
+
+  function retryPickedErrors() {
+    return retryMany(
+      states
+        .map((state, index) => ({ state, index }))
+        .filter(
+          (entry) =>
+            entry.state.status === "error" &&
+            pickedErrors.has(entry.state.factura.key),
+        ),
+    );
+  }
+
+  function togglePickedError(key: string) {
+    setPickedErrors((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  function pickAllErrors() {
+    const keys = states
+      .filter((state) => state.status === "error")
+      .map((state) => state.factura.key);
+    if (keys.length === 0) return;
+    setPickedErrors((prev) => {
+      const allPicked = keys.every((key) => prev.has(key));
+      if (allPicked) {
+        const next = new Set(prev);
+        for (const key of keys) next.delete(key);
+        return next;
+      }
+      return new Set([...prev, ...keys]);
+    });
+  }
+
+  async function copyPickedErrors() {
+    const numbers = states
+      .filter(
+        (state) =>
+          state.status === "error" && pickedErrors.has(state.factura.key),
+      )
+      .map((state) => state.factura.numero);
+    if (numbers.length === 0) return;
+    try {
+      await writeClipboard(numbers.join("\n"));
+      setError("");
+      setNotice(
+        `${numbers.length} número(s) de factura copiados. Pégalos en «Traer soportes» o en el buscador que prefieras.`,
+      );
+    } catch (issue) {
+      setError(String(issue));
+    }
   }
 
   function setResolution(index: number, resolution: Resolution) {
@@ -1315,6 +1561,49 @@ export function DescargarSoportesView() {
     });
   }
 
+  function askApply(index: number) {
+    const state = states[index];
+    if (!state || !state.resolution) return;
+    const remove =
+      state.resolution === "keep-one"
+        ? Math.max(0, state.files.length - 1)
+        : state.files.length;
+    const result =
+      state.resolution === "keep-one"
+        ? "se conservará un solo archivo"
+        : state.resolution === "merge-all"
+          ? `se unirán los ${state.files.length} archivos en uno`
+          : "se unirán los archivos marcados en uno";
+    setPendingConfirm({
+      title: "Aplicar y borrar sobrantes",
+      message: `Para ${state.factura.numero}: ${result} y se borrarán ${remove} archivo(s) original(es) de forma permanente. Esta acción no se puede deshacer.`,
+      confirmLabel: "Aplicar y borrar",
+      onConfirm: () => void apply(index),
+    });
+  }
+
+  function askChoice(index: number) {
+    const state = states[index];
+    if (!state?.organized) return;
+    setPendingConfirm({
+      title: "Quedarme con la organizada",
+      message: `Se conservará «${fileName(state.organized.path)}» y se borrarán ${state.files.length} archivo(s) original(es) de ${state.factura.numero}. Esta acción no se puede deshacer.`,
+      confirmLabel: "Conservar organizada",
+      onConfirm: () => void applyChoice(index, "organized"),
+    });
+  }
+
+  function askReplaceAll() {
+    const count = states.filter((state) => state.organized).length;
+    if (count === 0) return;
+    setPendingConfirm({
+      title: "Reemplazar por organizados",
+      message: `Se reemplazarán ${count} factura(s): se conservará la versión organizada y se borrarán los archivos originales de cada una. Esta acción no se puede deshacer.`,
+      confirmLabel: `Reemplazar ${count}`,
+      onConfirm: () => void replaceAllOrganized(),
+    });
+  }
+
   async function apply(index: number) {
     const state = states[index];
     if (!state || state.files.length < 2 || !state.resolution) return;
@@ -1330,6 +1619,7 @@ export function DescargarSoportesView() {
     }
     setApplying(index);
     setError("");
+    setNotice("");
     try {
       if (state.resolution === "keep-one") {
         const chosen = ordered[0];
@@ -1361,12 +1651,19 @@ export function DescargarSoportesView() {
       setError("Elige la carpeta destino antes de organizar.");
       return;
     }
+    if (!activeTemplate) {
+      setError("No hay una plantilla OCR activa. Crea o elige una en «Plantilla OCR».");
+      return;
+    }
     if (targets.length === 0) {
       setError("No hay PDFs para organizar. Descarga los soportes o carga una carpeta primero.");
       return;
     }
+    const template = activeTemplate;
     setError("");
+    setNotice("");
     setOrganizing(true);
+    setOrganizingTemplate(template.name);
     setOrganizingIndex(targets.length === 1 ? targets[0] : null);
     setOcrProgress({ done: 0, total: 0, file: "" });
     try {
@@ -1387,6 +1684,8 @@ export function DescargarSoportesView() {
 
       let donePages = 0;
       let sinReconocer = 0;
+      let conAvisos = 0;
+      const primerosAvisos: string[] = [];
       for (const index of targets) {
         const state = states[index];
         if (!state) continue;
@@ -1404,8 +1703,8 @@ export function DescargarSoportesView() {
           donePages += filePages.length;
         }
 
-        const kept = planOrganizedPages(pages);
-        if (kept.length === 0) {
+        const plan = planSoportePages(pages, template);
+        if (plan.kept.length === 0) {
           sinReconocer += 1;
           setStates((prev) => {
             const next = [...prev];
@@ -1418,28 +1717,53 @@ export function DescargarSoportesView() {
 
         const outPath = joinPath(organizedDir, archivoOrganizado(state.factura.numero));
         await buildPdf(
-          kept.map((page) => ({ path: page.path, page: page.page })),
+          plan.kept.map((page) => ({ path: page.path, page: page.page })),
           outPath,
         );
         forgetPdf(outPath);
         setStates((prev) => {
           const next = [...prev];
           if (!next[index]) return prev;
-          next[index] = { ...next[index], organized: { path: outPath, pages, kept } };
+          next[index] = {
+            ...next[index],
+            organized: {
+              path: outPath,
+              pages,
+              kept: plan.kept,
+              sections: plan.sections,
+              warnings: plan.warnings,
+              templateId: template.id,
+              templateName: template.name,
+            },
+          };
           return next;
         });
+        if (plan.warnings.length > 0) {
+          conAvisos += 1;
+          if (primerosAvisos.length < 2) {
+            primerosAvisos.push(`${state.factura.numero}: ${plan.warnings[0]}`);
+          }
+        }
         setPdfVersion((value) => value + 1);
       }
 
+      const mensajes: string[] = [];
       if (sinReconocer > 0) {
-        setError(
-          `${sinReconocer} factura(s) no tenían autorizaciones ni validación de estado reconocibles. Revisa esos casos a mano.`,
+        mensajes.push(
+          `${sinReconocer} factura(s) no tuvieron páginas reconocibles con la plantilla «${template.name}». Revisa esos casos a mano.`,
         );
       }
+      if (conAvisos > 0) {
+        mensajes.push(
+          `${conAvisos} factura(s) quedaron con avisos (${primerosAvisos.join(" · ")}).`,
+        );
+      }
+      if (mensajes.length > 0) setNotice(mensajes.join(" "));
     } catch (e) {
       setError(String(e));
     } finally {
       setOrganizing(false);
+      setOrganizingTemplate("");
       setOrganizingIndex(null);
       setOcrProgress({ done: 0, total: 0, file: "" });
     }
@@ -1472,6 +1796,7 @@ export function DescargarSoportesView() {
       return;
     }
     setError("");
+    setNotice("");
     setBatch({ kind: "merge", done: 0, total: targets.length });
     try {
       let done = 0;
@@ -1521,6 +1846,7 @@ export function DescargarSoportesView() {
       return;
     }
     setError("");
+    setNotice("");
     setBatch({ kind: "replace", done: 0, total: targets.length });
     try {
       let done = 0;
@@ -1541,6 +1867,7 @@ export function DescargarSoportesView() {
     if (!state || !state.organized) return;
     setChoosing(index);
     setError("");
+    setNotice("");
     try {
       if (choice === "organized") {
         const organizedPath = state.organized.path;
@@ -1574,6 +1901,18 @@ export function DescargarSoportesView() {
   const total = states.length;
   const okCount = states.filter((state) => state.status === "ok").length;
   const errorCount = states.filter((state) => state.status === "error").length;
+  const pickedErrorCount = states.filter(
+    (state) => state.status === "error" && pickedErrors.has(state.factura.key),
+  ).length;
+  const allErrorsPicked =
+    errorCount > 0 &&
+    states
+      .filter((state) => state.status === "error")
+      .every((state) => pickedErrors.has(state.factura.key));
+  const tableHeaders =
+    errorCount > 0
+      ? ["", "#", "Factura", "Ingreso", "Archivos", "Estado", "Acciones"]
+      : ["#", "Factura", "Ingreso", "Archivos", "Estado", "Acciones"];
   const multiCount = states.filter((state) => state.files.length > 1).length;
   const resolvedCount = states.filter(
     (state) => state.status === "ok" && state.files.length === 1,
@@ -1611,6 +1950,49 @@ export function DescargarSoportesView() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+        <div className="space-y-3">
+          <section className="panel-flat overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setSetupOpen((value) => !value)}
+              className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-white/[0.02]"
+              aria-expanded={setupOpen}
+            >
+              <Link2 className="h-4 w-4 shrink-0 text-sky-400" />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="plate text-slate-200">Configuración de la descarga</span>
+                  <StatusPill tone={config.baseUrl.trim() && config.token.trim() ? "green" : "red"}>
+                    {config.baseUrl.trim() && config.token.trim() ? "API lista" : "Falta API"}
+                  </StatusPill>
+                  <StatusPill tone={filePath ? "green" : "idle"}>
+                    {filePath ? "Excel cargado" : "Sin Excel"}
+                  </StatusPill>
+                  <StatusPill tone={activeTemplate ? "green" : "idle"}>
+                    {activeTemplate ? "Plantilla lista" : "Sin plantilla"}
+                  </StatusPill>
+                  <StatusPill tone={outputDir ? "green" : "idle"}>
+                    {outputDir ? "Destino listo" : "Sin destino"}
+                  </StatusPill>
+                  {duplicadas.length > 0 && (
+                    <StatusPill tone="amber">{duplicadas.length} duplicadas</StatusPill>
+                  )}
+                </div>
+                <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                  {filePath ? fileName(filePath) : "Sin Excel"} ·{" "}
+                  {activeTemplate?.name ?? "Sin plantilla"} · {outputDir || "Sin carpeta destino"}
+                </div>
+              </div>
+              <ChevronDown
+                className={[
+                  "h-4 w-4 shrink-0 text-slate-500 transition-transform",
+                  setupOpen ? "rotate-180" : "",
+                ].join(" ")}
+              />
+            </button>
+          </section>
+
+          <div className={setupOpen ? "space-y-3" : "hidden"}>
         <ApiConfig value={config} onChange={setConfig} />
 
         <section className="panel-flat p-4">
@@ -1674,6 +2056,13 @@ export function DescargarSoportesView() {
             </Key>
           </div>
         </section>
+
+        <SoporteTemplatePanel
+          templates={templates}
+          activeId={activeTemplateId}
+          onActiveChange={setActiveTemplateId}
+          onTemplatesChange={setTemplates}
+        />
 
         {duplicadas.length > 0 && (
           <section className="relay rounded-xl border border-amber-700/60 bg-amber-950/40 p-3.5">
@@ -1748,6 +2137,8 @@ export function DescargarSoportesView() {
             <p className="text-xs text-slate-500">Sin carpeta elegida todavía.</p>
           )}
         </section>
+          </div>
+        </div>
 
         {busy && (
           <section className="panel fadein px-4 py-3">
@@ -1770,7 +2161,8 @@ export function DescargarSoportesView() {
               <span className="flex min-w-0 items-center gap-2">
                 <Lamp tone="blue" size="sm" blink />
                 <Plate>
-                  Organizando con OCR {ocrProgress.done}/{ocrProgress.total}
+                  Organizando con «{organizingTemplate || activeTemplate?.name || "OCR"}»{" "}
+                  {ocrProgress.done}/{ocrProgress.total}
                 </Plate>
                 {ocrProgress.file && (
                   <span className="truncate text-xs text-slate-400">{ocrProgress.file}</span>
@@ -1801,6 +2193,13 @@ export function DescargarSoportesView() {
           </section>
         )}
 
+        {notice && (
+          <div className="relay flex items-start gap-2 rounded-xl border border-amber-700/60 bg-amber-950/40 px-3.5 py-2.5 text-sm text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{notice}</span>
+          </div>
+        )}
+
         {error && (
           <div className="relay flex items-start gap-2 rounded-xl border border-rose-700/60 bg-rose-950/60 px-3.5 py-2.5 text-sm text-rose-200">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -1816,7 +2215,7 @@ export function DescargarSoportesView() {
                 <span className="plate text-slate-500">Filtrar</span>
                 <Key
                   size="sm"
-                  variant={filter === "all" ? "primary" : "default"}
+                  variant={filter === "all" ? "selected" : "default"}
                   onClick={() => setFilter("all")}
                   title="Ver todas las facturas"
                 >
@@ -1824,7 +2223,7 @@ export function DescargarSoportesView() {
                 </Key>
                 <Key
                   size="sm"
-                  variant={filter === "ok" ? "primary" : "default"}
+                  variant={filter === "ok" ? "selected" : "default"}
                   onClick={() => setFilter("ok")}
                   title="Facturas con un solo soporte listo"
                 >
@@ -1832,7 +2231,7 @@ export function DescargarSoportesView() {
                 </Key>
                 <Key
                   size="sm"
-                  variant={filter === "multi" ? "primary" : "default"}
+                  variant={filter === "multi" ? "selected" : "default"}
                   onClick={() => setFilter("multi")}
                   title="Facturas con más de un archivo"
                 >
@@ -1840,7 +2239,7 @@ export function DescargarSoportesView() {
                 </Key>
                 <Key
                   size="sm"
-                  variant={filter === "error" ? "primary" : "default"}
+                  variant={filter === "error" ? "selected" : "default"}
                   onClick={() => setFilter("error")}
                   title="Facturas con fallas"
                 >
@@ -1848,17 +2247,65 @@ export function DescargarSoportesView() {
                 </Key>
               </div>
               {errorCount > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-rose-900/50 bg-rose-950/20 px-2 py-1">
+                  <Key
+                    size="sm"
+                    variant={allErrorsPicked ? "selected" : "default"}
+                    onClick={pickAllErrors}
+                    title={
+                      allErrorsPicked
+                        ? "Quitar la selección de todas las fallidas"
+                        : "Seleccionar todas las facturas con fallas"
+                    }
+                  >
+                    {allErrorsPicked ? (
+                      <CheckSquare className="h-3.5 w-3.5" />
+                    ) : (
+                      <Square className="h-3.5 w-3.5" />
+                    )}
+                    {allErrorsPicked ? "Quitar selección" : "Seleccionar fallidas"}
+                  </Key>
+                  <span className="px-1 text-[11px] text-rose-200/80">
+                    {pickedErrorCount} de {errorCount}
+                  </span>
+                  <Key
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => void copyPickedErrors()}
+                    disabled={pickedErrorCount === 0}
+                    title="Copiar los números seleccionados para buscarlos por otra vía"
+                  >
+                    <Copy className="h-3.5 w-3.5" /> Copiar números
+                  </Key>
+                  <Key
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => void retryPickedErrors()}
+                    disabled={busy || retrying !== null || pickedErrorCount === 0}
+                    title="Reintentar solo las fallidas seleccionadas"
+                  >
+                    <RotateCw className="h-3.5 w-3.5" /> Reintentar seleccionadas
+                  </Key>
+                  <Key
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => void retryErrors()}
+                    disabled={busy || retrying !== null}
+                    title="Reintentar todas las facturas con fallas"
+                  >
+                    <RotateCw className="h-3.5 w-3.5" /> Reintentar todas
+                  </Key>
+                </div>
+              )}
+              <div className="ml-auto flex items-center gap-1.5">
                 <Key
                   size="sm"
                   variant="ghost"
-                  onClick={() => void retryErrors()}
-                  disabled={busy || retrying !== null}
-                  title="Reintentar todas las facturas con fallas"
+                  onClick={() => setSetupOpen(true)}
+                  title="Cambiar Excel, carpeta, plantilla o destino"
                 >
-                  <RotateCw className="h-3.5 w-3.5" /> Reintentar fallidas
+                  <Link2 className="h-3.5 w-3.5" /> Configuración
                 </Key>
-              )}
-              <div className="ml-auto flex items-center gap-1.5">
                 <Key
                   size="sm"
                   variant="ghost"
@@ -1870,7 +2317,7 @@ export function DescargarSoportesView() {
                 <span className="plate text-slate-500">Vista</span>
                 <Key
                   size="sm"
-                  variant={layout === "grid" ? "primary" : "default"}
+                  variant={layout === "grid" ? "selected" : "default"}
                   onClick={() => setLayout("grid")}
                   title="Cuadrícula de 2 columnas"
                 >
@@ -1878,7 +2325,7 @@ export function DescargarSoportesView() {
                 </Key>
                 <Key
                   size="sm"
-                  variant={layout === "table" ? "primary" : "default"}
+                  variant={layout === "table" ? "selected" : "default"}
                   onClick={() => setLayout("table")}
                   title="Lista en tabla"
                 >
@@ -1900,6 +2347,7 @@ export function DescargarSoportesView() {
                     key={state.factura.key}
                     state={state}
                     index={index}
+                    picked={pickedErrors.has(state.factura.key)}
                     applying={applying}
                     retrying={retrying}
                     choosing={choosing}
@@ -1907,11 +2355,15 @@ export function DescargarSoportesView() {
                     organizingIndex={organizingIndex}
                     busy={busy}
                     version={pdfVersion}
+                    onPick={togglePickedError}
                     onResolution={setResolution}
                     onToggle={toggleSelected}
-                    onApply={apply}
+                    onApply={askApply}
                     onRetry={(target) => void retryOne(target)}
-                    onChoice={(target, choice) => void applyChoice(target, choice)}
+                    onChoice={(target, choice) => {
+                      if (choice === "organized") askChoice(target);
+                      else void applyChoice(target, "original");
+                    }}
                     onEdit={(_target, path) => setEditorPath(path)}
                     onOrganize={(target) => void organizeOne(target)}
                   />
@@ -1924,9 +2376,9 @@ export function DescargarSoportesView() {
               <table className="w-full border-collapse text-[13px]">
                 <thead>
                   <tr>
-                    {["#", "Factura", "Ingreso", "Archivos", "Estado", "Acciones"].map((header) => (
+                    {tableHeaders.map((header, headerIndex) => (
                       <th
-                        key={header}
+                        key={header || `pick-${headerIndex}`}
                         className="plate sticky top-0 z-[1] whitespace-nowrap border-b border-slate-800 bg-slate-900/95 px-3 py-2 text-left text-[10px] text-slate-400"
                       >
                         {header}
@@ -1958,6 +2410,16 @@ export function DescargarSoportesView() {
                                 : "hover:bg-slate-800/40",
                           ].join(" ")}
                         >
+                          {errorCount > 0 && (
+                            <td className="px-3 py-2">
+                              {state.status === "error" && (
+                                <PickFailureButton
+                                  picked={pickedErrors.has(state.factura.key)}
+                                  onToggle={() => togglePickedError(state.factura.key)}
+                                />
+                              )}
+                            </td>
+                          )}
                           <td className="px-3 py-2 text-slate-500">{index + 1}</td>
                           <td className="px-3 py-2 font-mono text-slate-200">
                             {state.factura.numero}
@@ -2076,7 +2538,7 @@ export function DescargarSoportesView() {
                         </tr>
                         {isExpanded && (files.length > 0 || organized) && (
                           <tr className="border-b border-slate-800/60 bg-slate-950/60">
-                            <td colSpan={6} className="px-3 py-3">
+                            <td colSpan={errorCount > 0 ? 7 : 6} className="px-3 py-3">
                               {files.length > 1 && (
                                 <div className="mb-3 flex flex-wrap items-center gap-2">
                                   {files.map((path, fileIndex) => (
@@ -2145,7 +2607,7 @@ export function DescargarSoportesView() {
                                                   state.resolution === "keep-one",
                                                 )
                                               }
-                                              className="h-4 w-4 accent-sky-500"
+                                              className="h-4 w-4 accent-info-500"
                                             />
                                             <span className="font-mono">{fileName(path)}</span>
                                           </label>
@@ -2156,17 +2618,17 @@ export function DescargarSoportesView() {
 
                                   <div className="mt-3 flex items-center gap-2">
                                     <Key
-                                      variant="primary"
+                                      variant="danger"
                                       size="sm"
                                       disabled={applying === index}
-                                      onClick={() => void apply(index)}
+                                      onClick={() => askApply(index)}
                                     >
                                       {applying === index ? (
                                         <Loader2 className="spinner h-3.5 w-3.5" />
                                       ) : (
                                         <Check className="h-3.5 w-3.5" />
                                       )}
-                                      Aplicar y borrar los sobrantes
+                                      Aplicar y borrar
                                     </Key>
                                     <span className="text-[11px] text-slate-500">
                                       Resultado: {state.factura.numero}.pdf
@@ -2194,32 +2656,26 @@ export function DescargarSoportesView() {
                                       <ScanText className="h-3.5 w-3.5" />
                                       <span>
                                         Organizado
-                                        {organized.pages.length === 0 ? " (cargado del disco)" : ""}
+                                        {organized.pages.length === 0
+                                          ? " (cargado del disco)"
+                                          : organized.templateName
+                                            ? ` con «${organized.templateName}»`
+                                            : ""}
                                       </span>
-                                      {organized.pages.length > 0 && (
-                                        <>
-                                          <span className="flex items-center gap-1 text-sky-300">
-                                            <FileText className="h-3 w-3" />
-                                            {organized.kept.filter((page) => page.kind === "autorizacion").length}{" "}
-                                            autorización(es)
-                                          </span>
-                                          <span className="flex items-center gap-1 text-violet-300">
-                                            <ShieldCheck className="h-3 w-3" />
-                                            {organized.kept.filter((page) => page.kind === "estado").length} estado
-                                          </span>
-                                          <span className="text-slate-400">
-                                            · {organized.pages.length - organized.kept.length} descartada(s)
-                                          </span>
-                                        </>
-                                      )}
+                                      <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-400">
+                                        <OrganizedSummary organized={organized} />
+                                      </span>
                                     </p>
-                                    <MiniPdf path={organized.path} version={pdfVersion} />
+                                    <OrganizedWarnings organized={organized} />
+                                    <div className="mt-2">
+                                      <MiniPdf path={organized.path} version={pdfVersion} />
+                                    </div>
                                     <div className="mt-2.5 flex flex-wrap items-center gap-2">
                                       <Key
-                                        variant="primary"
+                                        variant="danger"
                                         size="sm"
                                         disabled={choosing === index}
-                                        onClick={() => void applyChoice(index, "organized")}
+                                        onClick={() => askChoice(index)}
                                       >
                                         {choosing === index ? (
                                           <Loader2 className="spinner h-3.5 w-3.5" />
@@ -2276,10 +2732,10 @@ export function DescargarSoportesView() {
           </span>
           {states.some((state) => state.files.length > 0) && (
             <Key
-              variant="primary"
+              variant="selected"
               onClick={() => void organizeAll()}
               disabled={organizing || busy || loading}
-              title="Aplica OCR y ordena cada soporte: primero las autorizaciones y luego la validación del estado"
+              title={`Aplica OCR y organiza cada soporte con la plantilla «${activeTemplate?.name ?? "sin plantilla"}»`}
             >
               {organizing ? (
                 <Loader2 className="spinner h-3.5 w-3.5" />
@@ -2315,7 +2771,7 @@ export function DescargarSoportesView() {
           {organizedCount > 0 && (
             <Key
               variant="ghost"
-              onClick={() => void replaceAllOrganized()}
+              onClick={() => askReplaceAll()}
               disabled={busy || organizing || batch !== null}
               title="Reemplazar todas las originales por sus versiones organizadas"
             >
@@ -2332,7 +2788,9 @@ export function DescargarSoportesView() {
                 setSheets([]);
                 setSheetName("");
                 setExpanded(null);
+                setPickedErrors(new Set());
                 setError("");
+                setNotice("");
               }}
               disabled={busy || organizing || batch !== null}
             >
@@ -2381,8 +2839,32 @@ export function DescargarSoportesView() {
           organizing={organizing}
           organizingIndex={organizingIndex}
           onDecide={(target, choice) => {
-            void applyChoice(target, choice);
+            if (choice === "organized") askChoice(target);
+            else void applyChoice(target, "original");
           }}
+        />
+      )}
+
+      {pendingConfirm && (
+        <ConfirmDialog
+          title={pendingConfirm.title}
+          message={pendingConfirm.message}
+          tone="red"
+          choices={[
+            {
+              value: "confirm",
+              label: pendingConfirm.confirmLabel,
+              variant: "danger",
+            },
+            { value: "cancel", label: "Cancelar", variant: "ghost", autoFocus: true },
+          ]}
+          onPick={(value) => {
+            if (!pendingConfirm) return;
+            const pending = pendingConfirm;
+            setPendingConfirm(null);
+            if (value === "confirm") pending.onConfirm();
+          }}
+          onDismiss={() => setPendingConfirm(null)}
         />
       )}
     </div>

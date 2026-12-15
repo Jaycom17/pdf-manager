@@ -16,6 +16,7 @@ function resolveZone(x: number, y: number): string | null {
 
 export function useExcelFileDrop(
   onDrop: (paths: string[], zone: string | null) => void,
+  accept: (path: string) => boolean = isExcelPath,
 ): { isDragging: boolean; activeZone: string | null } {
   const callback = useRef(onDrop);
   callback.current = onDrop;
@@ -46,7 +47,7 @@ export function useExcelFileDrop(
           const zone = resolveZone(point.x, point.y);
           setIsDragging(false);
           setActiveZone(null);
-          const paths = payload.paths.filter(isExcelPath);
+          const paths = payload.paths.filter(accept);
           if (paths.length > 0) {
             callback.current(paths, zone);
           }

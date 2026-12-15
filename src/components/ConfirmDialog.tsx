@@ -4,7 +4,7 @@ import { Key, Lamp } from "./panel";
 export type ConfirmChoice = {
   value: string;
   label: string;
-  variant?: "default" | "primary" | "ghost";
+  variant?: "default" | "primary" | "ghost" | "danger" | "selected";
   className?: string;
   autoFocus?: boolean;
 };

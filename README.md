@@ -43,6 +43,52 @@ La navegación es un menú lateral con las secciones: **PDF**, **Excel**, **Devo
 - Los soportes como `sjp123456`, `sjp123456-1`, `sjp123456-2`… se ordenan numéricamente, aunque tengan ceros (`sjp0000123456-1`).
 - Las facturas sin filas se omiten y quedan reportadas al final.
 
+### Descargar soportes (Nueva EPS)
+
+- Descarga desde la API los PDFs adjuntos de cada factura del Excel de glosas y los deja en la carpeta destino.
+- **Plantillas OCR**: carga un PDF de ejemplo con el resultado final que quieres. La app analiza sus páginas, sugiere agrupar las que se parecen y deja definir por sección:
+  - el orden final del PDF,
+  - conservar todas las coincidencias, solo la primera o solo la última,
+  - avisar si una sección no aparece,
+  - excluir páginas por frases,
+  - preferir una variante sobre otra (por ejemplo, estado de Nueva EPS antes que ADRES).
+- Las páginas que no coinciden con la plantilla se pueden descartar o conservar al final, según la plantilla.
+- Las plantillas se guardan en el equipo y se pueden exportar/importar como JSON para respaldarlas o pasarlas a otro equipo.
+- **Privacidad:** la plantilla guarda el texto de las páginas del PDF de ejemplo. Si ese PDF contiene datos de pacientes, el JSON exportado también los contendrá; trátalo como información sensible.
+- La plantilla incorporada **«Nueva EPS (actual)»** conserva el comportamiento anterior.
+- El OCR es local: **PP-OCRv6** va incluido en el ejecutable, con Windows OCR y Tesseract como respaldos. Ningún documento sale del equipo.
+
+### Traer soportes
+
+- Pega una lista de facturas o carga un Excel/TXT. La app resuelve cada factura por API, copia sus PDFs **siempre desde la carpeta de soportes de Venus** (`\\venus\ANEXOS`) y los muestra en un visor con miniaturas. Nunca descarga los anexos por la API.
+- Las rutas del PDE se reconstruyen sobre Venus. Si la API devuelve la ruta de un PDF, la app sube a su carpeta y copia **todos los PDFs** que encuentre allí, incluidas subcarpetas.
+- Si no encuentra los soportes en el mes de la factura, prueba también el **mes siguiente** (y luego la fecha del ingreso), porque muchas veces se suben al mes siguiente.
+- Los archivos se copian a una zona temporal: el visor nunca abre el original de la red. Solo se guardan en una carpeta los que marques.
+- Modos de guardado: carpeta por factura con originales, unido por factura, un solo PDF global, u organizado con las plantillas OCR de «Descargar soportes».
+- Los temporales se borran al cerrar la app. También hay un botón **Vaciar temporales**.
+
+### Consultar factura
+
+- Estación aparte para una sola factura: escribe el número (`SJP0000782504`, `SJP782504`, `782504`…), consulta la API, copia los soportes desde **Venus** y el PDF de la factura desde **Vulcano**; permite revisarlos, guardarlos, unirlos u organizarlos con plantilla.
+- La factura electrónica se busca en Vulcano desde `pathElec` sin la subcarpeta `RIPS` y se muestra en una tarjeta aparte con opción de **guardar una copia** para enviarla.
+- Muestra paciente, EPS, ingreso, contrato y valor, y guarda un historial de las últimas consultas.
+
+### ID-RIPS
+
+- Consulta masiva de `/api/radicacion/get-id-rips-factura` para un Excel, TXT o lista pegada.
+- Tabla resumen por factura con estado **Correcta** (todos los servicios con `ID RIPS` y aplicados), **Parcial**, **Sin radicar**, **Sin ID RIPS**, **Sin contenido**, **No existe** o **Error**. El estado de aplicación se interpreta desde `POSITION`: textos como `false`, `0`, `NO` o `NO APLICADO` cuentan como no aplicados.
+- Detalle paginado de los servicios y descarga de un Excel con hoja de detalle (16 columnas) y hoja de resumen con formato, filtros y panel congelado.
+- Usa el mismo servidor y token de Facturación.
+
+### Separar objeciones
+
+- Carga uno o varios PDFs consolidados (o una carpeta) y, opcionalmente, un Excel/TXT con las facturas.
+- Detecta `TRÁMITE DE OBJECIÓN` y `RECEPCIÓN DE OBJECIÓN`, extrae el SJP de cada documento y aplica OCR solo en páginas sin texto (se puede desactivar).
+- **Verificar**: muestra qué facturas faltan, cuáles no tienen trámite o recepción y cuáles sobran, sin generar archivos.
+- **Separar**: genera solo las facturas marcadas, con dos salidas posibles: un archivo por tipo (`SJP..._TRAMITE.pdf`, `SJP..._RECEPCION.pdf`) o un PDF por factura con ambos.
+- Reporte `_REPORTE.txt` y corrección manual de la factura cuando el OCR no la detecta.
+- Los PDFs de entrada se copian a temporal antes de leerlos; al cerrar la app se eliminan.
+
 ### Facturación
 
 - **Extraer ingreso**: consulta en la API el número de ingreso de cada factura.
@@ -50,7 +96,7 @@ La navegación es un menú lateral con las secciones: **PDF**, **Excel**, **Devo
 ## Requisitos
 
 - [Node.js](https://nodejs.org/) 20+ y [pnpm](https://pnpm.io/)
-- [Rust](https://www.rust-lang.org/tools/install) estable
+- [Rust](https://www.rust-lang.org/tools/install) estable (1.95 o superior, por `oar-ocr`/ONNX Runtime)
 - Linux: `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `librsvg2-dev`, `libsoup-3.0-dev`
 - **Opcional**: [LibreOffice](https://www.libreoffice.org/) para conversión de Office con diseño exacto, y [Pandoc](https://pandoc.org/) como respaldo.
   La app los detecta automáticamente. Si no están, Word/Excel/PowerPoint/ODF/HTML/RTF se convierten igualmente con el motor interno (texto, tablas e imágenes), así que estas funciones nunca quedan bloqueadas.
@@ -70,6 +116,24 @@ pnpm tauri build
 
 Artefactos en `src-tauri/target/release/bundle/`.
 Para Windows, compila en Windows (o con un runner `windows-latest` de GitHub Actions); Tauri no genera instaladores de Windows desde Linux. Ver [Tauri: distribución](https://v2.tauri.app/distribute/).
+
+Para generar solo el ejecutable portable en `release/Office-Manager.exe`:
+
+```bash
+pnpm build:exe
+```
+
+La primera compilación descarga las dependencias de ONNX Runtime; después el `.exe` queda autocontenido, con los modelos de PP-OCRv6 incrustados. Los modelos y sus licencias están en `src-tauri/assets/ocr/`.
+
+## Pruebas del organizador de soportes
+
+```bash
+pnpm test:match   # prueba el motor de coincidencia con textos sintéticos
+pnpm test:pdfs    # prueba el flujo completo con los PDFs de test-data/soportes
+```
+
+`test:pdfs` espera los PDFs de ejemplo en `test-data/soportes/` (carpeta ignorada por git).
+Los dos scripts de prueba usan el type-stripping nativo de Node, así que requieren Node 22+.
 
 ## Estructura
 
@@ -109,4 +173,8 @@ El ejecutable queda en `src-tauri/target/release/pdf-manager.exe`. Requiere el r
 
 Uso propietario. Ver [`LICENSE`](./LICENSE). Se permite el uso personal del titular;
 el uso profesional/comercial por terceros requiere autorización previa por escrito.
+
+El OCR local incluye componentes de terceros (PaddleOCR PP-OCRv6, `oar-ocr` y
+ONNX Runtime). Sus licencias y atribuciones están en
+[`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md).
 

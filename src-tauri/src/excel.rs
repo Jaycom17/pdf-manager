@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 const PREVIEW_ROWS: usize = 200;
 
-fn data_to_string(data: &Data) -> String {
+pub(crate) fn data_to_string(data: &Data) -> String {
     match data {
         Data::Empty => String::new(),
         Data::Int(v) => v.to_string(),

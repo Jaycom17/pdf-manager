@@ -12,6 +12,9 @@ import {
   FilePenLine,
   FileCheck2,
   FileSearch,
+  FileSpreadsheet,
+  FileStack,
+  FolderDown,
   FolderOpen,
   Layers,
   LayoutGrid,
@@ -39,7 +42,11 @@ export type ModuleId =
   | "adres"
   | "extraer-ingreso"
   | "descargar-soportes"
+  | "traer-soportes"
+  | "consultar-factura"
+  | "id-rips"
   | "renombrar-objeciones"
+  | "separar-objeciones"
   | "recepcion-devoluciones"
   | "cargue-recepcion"
   | "cargue-tramites"
@@ -138,6 +145,12 @@ const SECTIONS: Bay[] = [
         icon: FilePenLine,
       },
       {
+        id: "separar-objeciones",
+        label: "Separar objeciones",
+        description: "Detecta trámites y recepciones, verifica faltantes y separa",
+        icon: FileStack,
+      },
+      {
         id: "recepcion-devoluciones",
         label: "Recepción devoluciones",
         description: "Ordena por fecha, controla vencimientos y exporta a trámite",
@@ -176,6 +189,24 @@ const SECTIONS: Bay[] = [
         label: "Descargar soportes",
         description: "Sube el Excel de glosas y baja los PDFs de cada factura",
         icon: Download,
+      },
+      {
+        id: "traer-soportes",
+        label: "Traer soportes",
+        description: "Copia los PDFs a temporal, revísalos y guarda solo lo que elijas",
+        icon: FolderDown,
+      },
+      {
+        id: "consultar-factura",
+        label: "Consultar factura",
+        description: "Trae la factura desde Vulcano y los soportes desde Venus",
+        icon: FileSearch,
+      },
+      {
+        id: "id-rips",
+        label: "ID-RIPS",
+        description: "Consulta el ID-RIPS masivo y detecta facturas completas",
+        icon: FileSpreadsheet,
       },
     ],
   },

@@ -5,6 +5,8 @@ mod commands;
 mod convert;
 mod dinamica;
 mod excel;
+mod facturas;
+mod idrips;
 mod image_pdf;
 mod nuevaeps;
 mod ocr;
@@ -12,7 +14,11 @@ mod ocr_pdf;
 mod office;
 mod paste;
 mod pdf_ops;
+mod ppocr;
+mod staging;
 mod text_pdf;
+
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -21,9 +27,17 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(staging::StagingState::default())
         .setup(|app| {
             clipboard::init(app.handle());
+            staging::cleanup_stale(app.handle());
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                let state = window.state::<staging::StagingState>();
+                staging::cleanup_all_registered(window.app_handle(), &state);
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::check_dependencies,
@@ -52,8 +66,19 @@ pub fn run() {
             api::fetch_factura,
             api::fetch_pde,
             api::download_pdf,
+            api::fetch_id_rips,
+            facturas::extract_facturas,
+            idrips::write_id_rips_xlsx,
+            staging::stage_paths,
+            staging::staging_group_dir,
+            staging::list_staged_files,
+            staging::copy_file,
+            staging::copy_files,
+            staging::staging_root,
+            staging::clear_staging,
             ocr::ocr_image,
             ocr::ocr_image_words,
+            ppocr::ocr_image_words_ppocr,
             ocr_pdf::add_ocr_text_layer,
             clipboard::configure_clipboard_watch,
             clipboard::write_clipboard,

@@ -11,6 +11,7 @@ type PageThumbProps = {
   order?: number;
   selected?: boolean;
   added?: boolean;
+  actionLabel?: string;
   onClick?: (event: MouseEvent<HTMLDivElement>) => void;
   onRemove?: () => void;
   title?: string;
@@ -23,6 +24,7 @@ export function PageThumb({
   order,
   selected,
   added,
+  actionLabel,
   onClick,
   onRemove,
   title,
@@ -101,7 +103,7 @@ export function PageThumb({
               added ? "bg-emerald-600 text-white" : "bg-sky-400 text-sky-950",
             ].join(" ")}
           >
-            {added ? "Ya añadida" : "+ Añadir"}
+            {actionLabel ?? (added ? "Ya añadida" : "+ Añadir")}
           </span>
         </div>
       )}

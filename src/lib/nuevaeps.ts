@@ -1,10 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
-import Tesseract from "tesseract.js";
-import { fileName, fileStem, openPdf, renderPageToCanvas } from "./pdf";
+import { fileName, fileStem, openPdf } from "./pdf";
 import type { TableData } from "./excel";
 import { contratoDe, fetchFactura } from "./facturacion";
+import { ocrPageWords, wordsToText } from "./ocr";
 
-export type ExtractionSource = "texto" | "windows-ocr" | "tesseract" | "ninguno";
+export type ExtractionSource =
+  | "texto"
+  | "pp-ocrv6"
+  | "windows-ocr"
+  | "tesseract"
+  | "ninguno";
 
 /** Tipos de documento que pueden aparecer en Descripcion_Nota_Aclaratoria. */
 export type DocType = "CC" | "CN" | "RC" | "TI" | "OTRO";
@@ -109,7 +114,6 @@ export type ProcessIssue = {
   motivo: string;
 };
 
-const OCR_RENDER_WIDTH = 2200;
 // Si una página tiene texto "de verdad" (documentos largos) no se le hace OCR
 // aunque no traiga (POS): es un anexo sin autorización. Las páginas escaneadas
 // apenas devuelven unas pocas letras, así que sí se les aplica OCR.
@@ -572,41 +576,6 @@ function isConnectivityError(message: string): boolean {
   ].some((needle) => text.includes(needle));
 }
 
-let tesseractWorker: Promise<Tesseract.Worker> | null = null;
-
-function tesseract(): Promise<Tesseract.Worker> {
-  if (!tesseractWorker) {
-    tesseractWorker = Tesseract.createWorker("spa", 1, {
-      workerPath: "/tesseract/worker.min.js",
-      corePath: "/tesseract",
-      langPath: "/tesseract/lang",
-      gzip: true,
-      workerBlobURL: false,
-    });
-    tesseractWorker.catch(() => {
-      tesseractWorker = null;
-    });
-  }
-  return tesseractWorker;
-}
-
-async function ocrWindows(canvas: HTMLCanvasElement): Promise<string> {
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (value) => (value ? resolve(value) : reject(new Error("No se pudo generar la imagen"))),
-      "image/png",
-    );
-  });
-  const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
-  return invoke<string>("ocr_image", { bytes });
-}
-
-async function ocrTesseract(canvas: HTMLCanvasElement): Promise<string> {
-  const worker = await tesseract();
-  const result = await worker.recognize(canvas);
-  return result.data.text ?? "";
-}
-
 type PdfExtraction = {
   autorizaciones: string[];
   sources: ExtractionSource[];
@@ -624,9 +593,6 @@ async function extractFromPdf(path: string): Promise<PdfExtraction> {
     }
   };
 
-  let windowsAvailable = true;
-  let lastError: string | null = null;
-
   try {
     for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber += 1) {
       const page = await doc.getPage(pageNumber);
@@ -642,31 +608,14 @@ async function extractFromPdf(path: string): Promise<PdfExtraction> {
         continue;
       }
 
-      // Página sin texto útil: probablemente un anexo escaneado. Se renderiza
-      // y se le aplica OCR. Las páginas largas sin (POS) se ignoran.
+      // Página sin texto útil: probablemente un anexo escaneado. Se le aplica
+      // el OCR compartido (PP-OCRv6 y respaldos). Las páginas largas sin (POS)
+      // se ignoran.
       if (text.trim().length >= OCR_TEXT_THRESHOLD) continue;
 
-      const canvas = document.createElement("canvas");
-      await renderPageToCanvas(doc, pageNumber, canvas, OCR_RENDER_WIDTH);
-
-      let pageText = "";
-      if (windowsAvailable) {
-        try {
-          pageText = await ocrWindows(canvas);
-          if (pageText.trim()) sources.add("windows-ocr");
-        } catch (error) {
-          windowsAvailable = false;
-          lastError = String(error);
-        }
-      }
-      if (!pageText.trim()) {
-        try {
-          pageText = await ocrTesseract(canvas);
-          if (pageText.trim()) sources.add("tesseract");
-        } catch (error) {
-          lastError = String(error);
-        }
-      }
+      const ocr = await ocrPageWords(doc, pageNumber);
+      const pageText = wordsToText(ocr.words);
+      if (pageText.trim() && ocr.source) sources.add(ocr.source);
       addAll(extractAutorizaciones(pageText));
     }
 
@@ -676,7 +625,7 @@ async function extractFromPdf(path: string): Promise<PdfExtraction> {
       error:
         found.length > 0
           ? null
-          : lastError ?? "No se encontró ninguna autorización (POS) en el PDF",
+          : "No se encontró ninguna autorización (POS) en el PDF",
     };
   } finally {
     await opened.close();

@@ -55,18 +55,26 @@ export async function renderPageToCanvas(
   canvas: HTMLCanvasElement,
   targetWidth: number,
   signal?: AbortSignal,
+  pixelRatio?: number,
 ): Promise<void> {
   const page = await doc.getPage(pageNumber);
   const base = page.getViewport({ scale: 1 });
   const scale = targetWidth / base.width;
   const viewport = page.getViewport({ scale });
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = pixelRatio ?? (window.devicePixelRatio || 1);
   canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
   canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
   canvas.style.width = `${Math.floor(viewport.width)}px`;
   canvas.style.height = `${Math.floor(viewport.height)}px`;
   const context = canvas.getContext("2d");
   if (!context) return;
+  // Fondo blanco: muchos PDFs no pintan el fondo y el OCR recibiría
+  // transparencia (que al convertir a RGB se vuelve negro).
+  context.save();
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.restore();
   context.setTransform(dpr, 0, 0, dpr, 0, 0);
   const task = page.render({ canvasContext: context, canvas, viewport });
   const onAbort = () => task.cancel();

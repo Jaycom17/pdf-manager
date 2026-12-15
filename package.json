@@ -7,6 +7,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "typecheck": "tsc --noEmit",
+    "build:exe": "node tools/build-exe.mjs",
+    "test:match": "node --experimental-strip-types --no-warnings tools/test-soporte-match.mjs",
+    "test:pdfs": "node --experimental-strip-types --no-warnings tools/test-soporte-pdfs.mjs",
     "preview": "vite preview",
     "mock-api": "node tools/mock-api.mjs",
     "tauri": "tauri"

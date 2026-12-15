@@ -4,6 +4,7 @@ import { checkDependencies, type Deps } from "./lib/backend";
 import { setViewerHandler } from "./lib/viewer";
 import { DependencyStatus, StationBar, StationRail, moduleById, type ModuleId } from "./components/StationRail";
 import { Key, Lamp, Toast } from "./components/panel";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { BuilderView } from "./views/BuilderView";
 import { FolderMergeView } from "./views/FolderMergeView";
 import { ConvertView } from "./views/ConvertView";
@@ -15,6 +16,10 @@ import { OcrPdfView } from "./views/OcrPdfView";
 import { ExtractDataView } from "./views/ExtractDataView";
 import { ExtraerIngresoView } from "./views/ExtraerIngresoView";
 import { DescargarSoportesView } from "./views/DescargarSoportesView";
+import { TraerSoportesView } from "./views/TraerSoportesView";
+import { ConsultarFacturaView } from "./views/ConsultarFacturaView";
+import { IdRipsView } from "./views/IdRipsView";
+import { SepararObjecionesView } from "./views/SepararObjecionesView";
 import { RenombrarObjecionesView } from "./views/RenombrarObjecionesView";
 import { RecepcionDevolucionesView } from "./views/RecepcionDevolucionesView";
 import { CargueRecepcionView } from "./views/CargueRecepcionView";
@@ -92,6 +97,7 @@ export default function App() {
           <StationBar active={active} onChange={setActive} />
 
           <main className="min-h-0 flex-1 overflow-hidden p-3">
+            <ErrorBoundary key={active}>
             {active === "merge" && <BuilderView key="merge" mode="merge" />}
             {active === "merge-folder" && <FolderMergeView />}
             {active === "split" && <BuilderView key="split" mode="split" />}
@@ -104,11 +110,16 @@ export default function App() {
             {active === "adres" && <AdresView />}
             {active === "extraer-ingreso" && <ExtraerIngresoView />}
             {active === "descargar-soportes" && <DescargarSoportesView />}
+            {active === "traer-soportes" && <TraerSoportesView />}
+            {active === "consultar-factura" && <ConsultarFacturaView />}
+            {active === "id-rips" && <IdRipsView />}
             {active === "renombrar-objeciones" && <RenombrarObjecionesView />}
+            {active === "separar-objeciones" && <SepararObjecionesView />}
             {active === "recepcion-devoluciones" && <RecepcionDevolucionesView />}
             {active === "cargue-recepcion" && <CargueRecepcionView />}
             {active === "cargue-tramites" && <CargueTramitesView />}
             {active === "snippets" && <SnippetsView />}
+            </ErrorBoundary>
           </main>
         </div>
       </div>

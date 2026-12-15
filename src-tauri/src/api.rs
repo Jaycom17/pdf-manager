@@ -4,6 +4,7 @@
 //! plano). Las peticiones se hacen desde Rust —y no desde el webview— para
 //! evitar las restricciones de CORS y de contenido mixto del navegador.
 
+use serde::Serialize;
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -77,6 +78,63 @@ pub async fn fetch_pde(
                 "La respuesta de la API no es JSON válido ({e}): {}",
                 truncate(&text, 300)
             )
+        })
+    })
+    .await
+    .map_err(|e| format!("Error consultando la API: {e}"))?
+}
+
+/// Resultado de una consulta a la API de radicación. A diferencia de las demás
+/// consultas, aquí interesa conservar el cuerpo y el estado HTTP para poder
+/// distinguir «no existe» (404), «token vencido» (401) y «sin contenido».
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchResult {
+    pub status: u16,
+    pub body: Option<Value>,
+    pub error: Option<String>,
+}
+
+/// GET /api/radicacion/get-id-rips-factura/{factura}
+#[tauri::command]
+pub async fn fetch_id_rips(
+    base_url: String,
+    token: String,
+    factura: String,
+) -> Result<FetchResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (host, port, base_path) = parse_base_url(&base_url)?;
+        let path = format!(
+            "{}/api/radicacion/get-id-rips-factura/{}",
+            base_path.trim_end_matches('/'),
+            url_encode(factura.trim())
+        );
+        let (status, body) = http_get(&host, port, &path, &token)?;
+        let text = String::from_utf8_lossy(&body).to_string();
+        let parsed = if text.trim().is_empty() {
+            None
+        } else {
+            serde_json::from_str::<Value>(&text).ok()
+        };
+        let error = if status >= 400 {
+            let detail = if text.trim().is_empty() {
+                String::new()
+            } else {
+                format!(": {}", truncate(&text, 300))
+            };
+            Some(format!("La API respondió {status}{detail}"))
+        } else if parsed.is_none() {
+            Some(format!(
+                "La respuesta de la API no es JSON válido: {}",
+                truncate(&text, 300)
+            ))
+        } else {
+            None
+        };
+        Ok(FetchResult {
+            status,
+            body: parsed,
+            error,
         })
     })
     .await
@@ -179,6 +237,16 @@ fn http_get(host: &str, port: u16, path: &str, token: &str) -> Result<(u16, Vec<
     http_request(host, port, "GET", path, token, None, None)
 }
 
+fn normalize_token(token: &str) -> String {
+    let trimmed = token.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("bearer ") {
+        trimmed[7..].trim().to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 fn http_request(
     host: &str,
     port: u16,
@@ -188,6 +256,7 @@ fn http_request(
     content_type: Option<&str>,
     body: Option<&[u8]>,
 ) -> Result<(u16, Vec<u8>), String> {
+    let token = normalize_token(token);
     let addr = format!("{host}:{port}");
     let mut stream = TcpStream::connect_timeout(
         &resolve(&addr)?,

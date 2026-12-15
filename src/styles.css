@@ -84,6 +84,17 @@
   --color-sky-800: #6b420d;
   --color-sky-900: #472c08;
 
+  /* Lámpara azul: información, selección y enlaces. No compite con el ámbar. */
+  --color-info-100: #e2f4ff;
+  --color-info-200: #b9e5fb;
+  --color-info-300: #9fd3f2;
+  --color-info-400: #4aa8e0;
+  --color-info-500: #2f8fc4;
+  --color-info-600: #226f9c;
+  --color-info-700: #1a577b;
+  --color-info-900: #123246;
+  --color-info-950: #0b1e2b;
+
   /* Lámpara verde: listo */
   --color-emerald-200: #b7f0cf;
   --color-emerald-300: #74dda1;
@@ -472,6 +483,29 @@ input[type="radio"] {
 .key--ghost:hover {
   background: rgba(255, 255, 255, 0.05);
   border-color: #566170;
+}
+
+.key--danger {
+  color: #fff;
+  background: linear-gradient(180deg, #e5484d 0%, #a91d22 100%);
+  border-color: #ff7b7f;
+  border-bottom-color: #5e0d10;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 2px 0 #4c0b0e;
+}
+.key--danger:hover {
+  background: linear-gradient(180deg, #f05a5f 0%, #bf2328 100%);
+  border-color: #ff9a9d;
+}
+
+.key--selected {
+  color: #bfe5f7;
+  background: linear-gradient(180deg, #23343f 0%, #17242c 100%);
+  border-color: rgba(74, 168, 224, 0.6);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 12px -6px rgba(74, 168, 224, 0.6);
+}
+.key--selected:hover {
+  border-color: rgba(74, 168, 224, 0.9);
+  background: linear-gradient(180deg, #2a3f4c 0%, #1a2932 100%);
 }
 
 .key--toggle[aria-pressed="true"],

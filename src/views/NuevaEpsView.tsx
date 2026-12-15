@@ -91,6 +91,7 @@ type SavedLotes = {
 
 const SOURCE_LABEL: Record<ExtractionSource, string> = {
   texto: "Texto del PDF",
+  "pp-ocrv6": "PP-OCRv6",
   "windows-ocr": "OCR Windows",
   tesseract: "OCR Tesseract",
   ninguno: "—",

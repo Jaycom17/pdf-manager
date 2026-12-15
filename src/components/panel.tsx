@@ -61,7 +61,7 @@ export function Readout({
 }
 
 type KeyProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "default" | "primary" | "ghost";
+  variant?: "default" | "primary" | "ghost" | "danger" | "selected";
   size?: "sm" | "md";
 };
 
@@ -69,7 +69,15 @@ export function Key({ variant = "default", size = "md", className, ...props }: K
   const classes = [
     "key",
     size === "sm" ? "key--sm" : "",
-    variant === "primary" ? "key--primary" : variant === "ghost" ? "key--ghost" : "",
+    variant === "primary"
+      ? "key--primary"
+      : variant === "ghost"
+        ? "key--ghost"
+        : variant === "danger"
+          ? "key--danger"
+          : variant === "selected"
+            ? "key--selected"
+            : "",
     className,
   ]
     .filter(Boolean)
@@ -175,7 +183,11 @@ export function Toast({
         ? "border-emerald-700/60 bg-emerald-950/95 text-emerald-200"
         : "border-amber-700/60 bg-amber-950/95 text-amber-200";
   return (
-    <div className="relay fixed bottom-4 right-4 z-[70] w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border shadow-2xl">
+    <div
+      role="status"
+      aria-live="polite"
+      className="relay fixed bottom-4 right-4 z-[70] w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border shadow-2xl"
+    >
       <div className="hazard h-1.5 w-full" aria-hidden="true" />
       <div className={["flex items-start gap-2 px-3 py-2.5 text-xs", color].join(" ")}>
         <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" />

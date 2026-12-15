@@ -87,6 +87,8 @@ export type SoportePageInfo = {
   kind: SoportePageKind;
   /** Texto reconocido (embebido o por OCR). */
   text: string;
+  /** Primeras líneas del texto, para comparar títulos y encabezados. */
+  head: string;
   /** De dónde salió el texto, si hubo que aplicar OCR. */
   source: OcrSource | null;
 };

@@ -12,7 +12,16 @@ import {
 } from "lucide-react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { EXCEL_FILTERS, listSheets, readSheet, writeClipboard, type SheetSummary } from "../lib/excel";
+import { listen } from "@tauri-apps/api/event";
+import {
+  EXCEL_FILTERS,
+  configureClipboardWatch,
+  listSheets,
+  readSheet,
+  writeClipboard,
+  type PasteStatus,
+  type SheetSummary,
+} from "../lib/excel";
 import { sortSheetRows, writeRecepcionMarks } from "../lib/backend";
 import { writeXlsx, type SheetOut } from "../lib/nuevaeps";
 import {
@@ -27,11 +36,14 @@ import {
   type RecepcionItem,
   type Vencimiento,
 } from "../lib/recepcion";
-import { Key, Lamp, Readout, StationTitle } from "../components/panel";
+import { Key, Lamp, Readout, StationTitle, Toast } from "../components/panel";
 
 type LampTone = "green" | "amber" | "red" | "blue" | "idle";
 
 type SaveState = "idle" | "saving" | "saved" | "error" | "unsupported";
+
+/** Recuerda si el copiado en cadena (factura → descripción) está activo. */
+const CHAIN_STORAGE_KEY = "recepcion.chain.v1";
 
 const SAVE_META: Record<SaveState, { tone: LampTone; text: string }> = {
   idle: { tone: "idle", text: "" },
@@ -68,6 +80,15 @@ export function RecepcionDevolucionesView() {
   const [exportPath, setExportPath] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [copied, setCopied] = useState<string | null>(null);
+  const [paste, setPaste] = useState<PasteStatus | null>(null);
+  const [chainEnabled, setChainEnabled] = useState(() => {
+    try {
+      return localStorage.getItem(CHAIN_STORAGE_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const [toast, setToast] = useState<{ tone: "green" | "amber"; message: string } | null>(null);
   const lastSaved = useRef<string>("");
   const saveTimer = useRef<number | null>(null);
   const persistRef = useRef<() => void>(() => {});
@@ -77,6 +98,46 @@ export function RecepcionDevolucionesView() {
     const timer = setTimeout(() => setCopied(null), 1500);
     return () => clearTimeout(timer);
   }, [copied]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHAIN_STORAGE_KEY, chainEnabled ? "1" : "0");
+    } catch {
+      // Sin persistencia disponible; no es crítico.
+    }
+    if (!chainEnabled) {
+      void configureClipboardWatch(false, []).catch(() => {});
+    }
+  }, [chainEnabled]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlistenStatus: (() => void) | undefined;
+
+    // La estación no usa el reemplazo automático del portapapeles: solo
+    // aprovecha el "segundo valor armado" para Ctrl+Shift+V.
+    void configureClipboardWatch(false, []).catch(() => {});
+
+    void listen<PasteStatus>("clipboard-armed", (event) => {
+      if (!disposed) setPaste(event.payload);
+    }).then((unlisten) => {
+      if (disposed) unlisten();
+      else unlistenStatus = unlisten;
+    });
+
+    return () => {
+      disposed = true;
+      unlistenStatus?.();
+      // Al salir de la estación no debe quedar ningún atajo global registrado.
+      void configureClipboardWatch(false, []).catch(() => {});
+    };
+  }, []);
 
   async function loadFile(path: string, sheet?: string) {
     // Guarda de inmediato cualquier cambio pendiente del archivo anterior.
@@ -218,14 +279,80 @@ export function RecepcionDevolucionesView() {
   );
   const visible = hideReceived ? items.filter((item) => !received.has(item.id)) : items;
 
-  async function copy(value: string, key: string) {
-    if (!value) return;
+  const chainStatus = useMemo<{ tone: LampTone; text: string }>(() => {
+    if (!chainEnabled) {
+      return { tone: "idle", text: "Copiado con descripción desactivado" };
+    }
+    if (paste?.armed) {
+      const factura = paste.mapped ? ` para ${paste.mapped}` : "";
+      return paste.hotkey
+        ? { tone: "green", text: `Descripción lista${factura} · ${paste.shortcut}` }
+        : { tone: "amber", text: `Descripción lista${factura} · atajo no disponible` };
+    }
+    return { tone: "idle", text: "Copia una factura para dejar la descripción lista" };
+  }, [chainEnabled, paste]);
+
+  async function copy(value: string, key: string): Promise<boolean> {
+    if (!value) return false;
     try {
-      await writeClipboard(value);
+      const status = await writeClipboard(value);
+      setPaste(status);
       setCopied(key);
       setError("");
+      return true;
     } catch (e) {
       setError(String(e));
+      return false;
+    }
+  }
+
+  /**
+   * Copia la factura y deja su descripción armada para Ctrl+Shift+V.
+   * El portapapeles sigue teniendo la factura: Ctrl+V pega la factura y
+   * Ctrl+Shift+V pega la descripción.
+   */
+  async function copyFactura(item: RecepcionItem) {
+    const descripcion = item.descripcion.trim();
+    try {
+      const status = await writeClipboard(
+        item.factura,
+        chainEnabled && descripcion ? item.descripcion : undefined,
+      );
+      setPaste(status);
+      setCopied(`fac-${item.id}`);
+      setError("");
+      if (!chainEnabled) return;
+      if (!descripcion) {
+        setToast({
+          tone: "amber",
+          message: `Factura ${item.factura} copiada. Esta fila no tiene descripción para dejar lista.`,
+        });
+        return;
+      }
+      if (status.armed && status.hotkey) {
+        setToast({
+          tone: "green",
+          message: `Factura ${item.factura} copiada. Ctrl+V pega la factura; ${status.shortcut} pega la descripción.`,
+        });
+      } else {
+        setToast({
+          tone: "amber",
+          message: `Factura ${item.factura} copiada, pero la descripción no quedó lista. Revisa el aviso del atajo.`,
+        });
+      }
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  async function copyArmedDescription() {
+    const value = paste?.original;
+    if (!value) return;
+    if (await copy(value, "desc-armed")) {
+      setToast({
+        tone: "green",
+        message: "Descripción copiada al portapapeles. Pégala con Ctrl+V.",
+      });
     }
   }
 
@@ -347,6 +474,20 @@ export function RecepcionDevolucionesView() {
           </div>
         )}
 
+        {paste?.hotkeyError && (
+          <div className="relay flex items-start gap-2 rounded-xl border border-amber-700/60 bg-amber-950/60 px-3.5 py-2.5 text-sm text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{paste.hotkeyError}</span>
+          </div>
+        )}
+
+        {paste?.pasteError && (
+          <div className="relay flex items-start gap-2 rounded-xl border border-rose-700/60 bg-rose-950/60 px-3.5 py-2.5 text-sm text-rose-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{paste.pasteError}</span>
+          </div>
+        )}
+
         {exportPath && (
           <div className="relay flex items-center gap-2 rounded-xl border border-emerald-700/60 bg-emerald-950/50 px-3.5 py-2.5 text-sm text-emerald-200">
             <Check className="h-4 w-4 shrink-0" />
@@ -376,15 +517,29 @@ export function RecepcionDevolucionesView() {
                 <span className="flex items-center gap-1.5 text-xs text-sky-300">
                   <Lamp tone="blue" size="sm" /> {exportables.length} por exportar
                 </span>
-                <label className="ml-auto flex items-center gap-2 text-xs text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={hideReceived}
-                    onChange={(event) => setHideReceived(event.target.checked)}
-                    className="h-4 w-4 accent-sky-500"
-                  />
-                  Ocultar recibidas
-                </label>
+                <div className="ml-auto flex flex-wrap items-center gap-3">
+                  <label
+                    className="flex items-center gap-2 text-xs text-slate-300"
+                    title="Al copiar una factura, deja su descripción lista para Ctrl+Shift+V"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={chainEnabled}
+                      onChange={(event) => setChainEnabled(event.target.checked)}
+                      className="h-4 w-4 accent-sky-500"
+                    />
+                    Copiar con descripción
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={hideReceived}
+                      onChange={(event) => setHideReceived(event.target.checked)}
+                      className="h-4 w-4 accent-sky-500"
+                    />
+                    Ocultar recibidas
+                  </label>
+                </div>
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
                 <span className="flex items-center gap-2">
@@ -393,6 +548,21 @@ export function RecepcionDevolucionesView() {
                     ? `Checkpoint actual en ${checkpointItem.factura}: se exportan las recibidas posteriores.`
                     : "Sin checkpoint: se exportan todas las recibidas."}
                 </span>
+                <span className="flex items-center gap-1.5">
+                  <Lamp
+                    tone={chainStatus.tone}
+                    size="sm"
+                    blink={chainEnabled && (paste?.armed ?? false)}
+                  />
+                  <span className={chainStatus.tone === "amber" ? "text-amber-300" : "text-slate-400"}>
+                    {chainStatus.text}
+                  </span>
+                </span>
+                {paste?.armed && !paste.hotkey && paste.original && (
+                  <Key variant="ghost" size="sm" onClick={() => void copyArmedDescription()}>
+                    <ClipboardCopy className="h-3.5 w-3.5" /> Copiar descripción
+                  </Key>
+                )}
                 {saveState !== "idle" && (
                   <span className="flex items-center gap-1.5">
                     <Lamp tone={SAVE_META[saveState].tone} size="sm" />
@@ -474,17 +644,25 @@ export function RecepcionDevolucionesView() {
                             <span className="flex items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() => copy(item.factura, `fac-${item.id}`)}
+                                onClick={() => copyFactura(item)}
                                 className="cursor-pointer transition hover:text-sky-300"
-                                title="Copiar el número de factura"
+                                title={
+                                  chainEnabled
+                                    ? "Copiar la factura y dejar la descripción lista (Ctrl+Shift+V)"
+                                    : "Copiar el número de factura"
+                                }
                               >
                                 {item.factura}
                               </button>
                               <Key
                                 variant="ghost"
                                 size="sm"
-                                onClick={() => copy(item.factura, `fac-${item.id}`)}
-                                title="Copiar el número de factura"
+                                onClick={() => copyFactura(item)}
+                                title={
+                                  chainEnabled
+                                    ? "Copiar la factura y dejar la descripción lista (Ctrl+Shift+V)"
+                                    : "Copiar el número de factura"
+                                }
                               >
                                 {copied === `fac-${item.id}` ? (
                                   <Check className="h-3.5 w-3.5 text-emerald-300" />
@@ -581,6 +759,10 @@ export function RecepcionDevolucionesView() {
           </Key>
         </div>
       </footer>
+
+      {toast && (
+        <Toast tone={toast.tone} message={toast.message} onClose={() => setToast(null)} />
+      )}
     </div>
   );
 }

@@ -80,5 +80,13 @@ $RECYCLE.BIN/
 *.tmp
 *.temp
 
-# Scripts locales con credenciales/IP internas (no publicar)
-new-scripts-to-add/
+# Secretos e insumos locales de los scripts auxiliares
+token.txt
+new-scripts-to-add/token.txt
+new-scripts-to-add/facturas.txt
+new-scripts-to-add/salida/
+new-scripts-to-add/*.xlsx
+new-scripts-to-add/*.xlsm
+new-scripts-to-add/*.pdf
+__pycache__/
+*.pyc

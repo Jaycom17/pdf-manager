@@ -101,6 +101,10 @@ La navegación es un menú lateral con las secciones: **PDF**, **Excel**, **Devo
 - **Opcional**: [LibreOffice](https://www.libreoffice.org/) para conversión de Office con diseño exacto, y [Pandoc](https://pandoc.org/) como respaldo.
   La app los detecta automáticamente. Si no están, Word/Excel/PowerPoint/ODF/HTML/RTF se convierten igualmente con el motor interno (texto, tablas e imágenes), así que estas funciones nunca quedan bloqueadas.
 
+## Configuración
+
+URL de la API, token, carpetas compartidas y configuración de los scripts auxiliares: ver [`CONFIGURACION.md`](./CONFIGURACION.md). También puedes copiar `.env.example` a `.env` (archivo local ignorado por git) y completar el token.
+
 ## Desarrollo
 
 ```bash

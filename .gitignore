@@ -79,3 +79,6 @@ $RECYCLE.BIN/
 # Misc
 *.tmp
 *.temp
+
+# Scripts locales con credenciales/IP internas (no publicar)
+new-scripts-to-add/

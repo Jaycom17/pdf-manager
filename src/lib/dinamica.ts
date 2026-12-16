@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { TableData } from "./excel";
 import { fetchFactura, fetchIdRips, type ApiConfig } from "./facturacion";
-import { positionApplied } from "./idrips";
 import { facturaDigits, findColumn, padFactura } from "./nuevaeps";
 
 /**
@@ -419,8 +418,22 @@ function rawPosition(value: unknown): string {
   if (typeof value === "number") {
     return Number.isFinite(value) ? String(value) : "";
   }
-  if (typeof value === "boolean") return value ? "true" : "";
+  if (typeof value === "boolean") return String(value);
   return String(value).trim();
+}
+
+/**
+ * Detecta cuando el campo `ID RIPS` del servicio dice «APLICADO». En ese caso
+ * no se puede tomar el `POSITION` de ese servicio y la factura va a pendientes.
+ * Valores negados como «NO APLICADO» o «SIN APLICADO» no cuentan como aplicado.
+ */
+function idRipsSaysApplied(service: Record<string, unknown>): boolean {
+  const value = normalizeCode(
+    textOf(serviceValue(service, ["ID RIPS", "IDRIPS", "ID_RIPS"])),
+  );
+  if (!value) return false;
+  if (/\b(?:NO|SIN)\s+APLICAD/.test(value)) return false;
+  return /\bAPLICAD[OA]S?\b/.test(value);
 }
 
 async function fetchFacturaOutcome(
@@ -505,30 +518,25 @@ function resolveRow(
     };
   }
 
-  const valid = matches.find((service) =>
-    positionApplied(serviceValue(service, ["POSITION"])),
-  );
-  if (valid) {
+  if (matches.some((service) => idRipsSaysApplied(service))) {
     return {
-      resolved: {
-        ...base,
-        idRips: rawPosition(serviceValue(valid, ["POSITION"])),
-      },
-      reason: "",
+      resolved: base,
+      reason: `Fila ${row.rowIndex}: el campo ID RIPS dice APLICADO para CUPS/CUM ${row.cups}; no se toma POSITION.`,
     };
   }
 
   const position = rawPosition(serviceValue(matches[0], ["POSITION"]));
-  const reason = position
-    ? `Fila ${row.rowIndex}: POSITION no aplicado (${position}) para CUPS/CUM ${row.cups}.`
-    : `Fila ${row.rowIndex}: POSITION vacío para CUPS/CUM ${row.cups}.`;
-  return { resolved: { ...base, idRips: position }, reason };
+  return {
+    resolved: { ...base, idRips: position },
+    reason: "",
+  };
 }
 
 /**
  * Consulta ID-RIPS y la factura (radNum) por cada factura única, cruza el
  * código de procedimiento contra `CUPS/CUM` y deja en `IDRIPS` el `POSITION`
- * del servicio coincidente. Si algo falla, toda la factura va a pendientes.
+ * del servicio coincidente. Si el campo ID RIPS dice APLICADO no se toma el
+ * POSITION y la factura va a pendientes, igual que ante cualquier fallo.
  */
 export async function resolveObjeciones(
   rows: ObjecionRow[],
@@ -685,7 +693,7 @@ export function buildObjecionesSheet(
       text(usuario), // GENUSUARIO4
       text(row.codigo), // CRNCONOBJ
       text(""), // SLNSERPRO
-      text(row.idRips), // IDRIPS (POSITION del cruce)
+      text(row.idRips.replace(/-/g, ".")), // IDRIPS (POSITION del cruce; guiones -> puntos)
       text(ctnCencos), // CTNCENCOS
       { kind: "number", value: row.valor }, // CROVALOBJ
       text(row.observacion), // CRDOBSERV

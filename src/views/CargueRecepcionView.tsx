@@ -503,7 +503,10 @@ export function CargueRecepcionView() {
                   efectivo y el <span className="font-mono">radNum</span> de la API
                   de factura. IDRIPS ={" "}
                   <span className="font-mono">POSITION</span> del servicio que cruce
-                  factura + CUPS/CUM. CDFECDOC = fecha del cargue (hoy).{" "}
+                  factura + CUPS/CUM; si el campo{" "}
+                  <span className="font-mono">ID RIPS</span> del servicio dice
+                  APLICADO, la factura pasa a pendientes. CDFECDOC = fecha del
+                  cargue (hoy).{" "}
                   <span className="font-mono">SLNSERPRO</span> queda vacío.
                 </p>
               </div>
